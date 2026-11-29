@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/olliemaller/ha-protege-wx/main/images/banner.png" alt="Protege WX for Home Assistant" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/olliemaller/ha-protege-wx/main/images/banner-dark.png">
+    <img src="https://raw.githubusercontent.com/olliemaller/ha-protege-wx/main/images/banner.png" alt="Protege WX for Home Assistant" width="100%">
+  </picture>
 </p>
 
 <p align="center">

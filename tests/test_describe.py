@@ -50,7 +50,7 @@ def test_failed_to_arm_names_zones():
 
 def test_who_can_be_overridden():
     text = "Area Alarm Disarmed By Home Assistant"
-    assert _describe(text, by="Oliver (Home Assistant)") == ("Alarm", "disarmed by Oliver (Home Assistant)")
+    assert _describe(text, by="Alex (Home Assistant)") == ("Alarm", "disarmed by Alex (Home Assistant)")
 
 
 def test_zone_events_are_left_to_their_sensors():

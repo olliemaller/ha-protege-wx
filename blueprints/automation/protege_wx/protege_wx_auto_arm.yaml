@@ -78,7 +78,7 @@ blueprint:
                   value: home
     notify_service:
       name: Tell this phone when it arms or can't
-      description: Optional, for example notify.mobile_app_olivers_iphone.
+      description: Optional, for example notify.mobile_app_alexs_phone.
       default: ""
       selector:
         text:

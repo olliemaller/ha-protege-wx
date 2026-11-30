@@ -43,7 +43,7 @@ blueprint:
     notify_services:
       name: Notify actions
       description: >-
-        One per line, for example notify.mobile_app_olivers_iphone. Find yours in
+        One per line, for example notify.mobile_app_alexs_phone. Find yours in
         Developer tools > Actions by searching "notify.".
       selector:
         text:

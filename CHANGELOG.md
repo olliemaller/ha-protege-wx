@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+Released 30 November 2026.
+
+- The notification blueprints' example now reads `notify.mobile_app_alexs_phone`.
+- New logo and Home Assistant brand images, and a matching README header. No behaviour changes.
+
 ## 0.9.0
 
 Released 2026-11-24.

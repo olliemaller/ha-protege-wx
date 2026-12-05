@@ -886,7 +886,7 @@ async def test_failed_arm_logbook_names_zones(hass: HomeAssistant, controller) -
     entry = _entry(controller)
     await _setup(hass, entry)
     logged = async_capture_events(hass, EVENT_LOGBOOK)
-    stamp = f"Sun {controller.clock:%d/%m/%Y %H:%M:%S}"
+    stamp = f"{controller.clock:%a %d/%m/%Y %H:%M:%S}"
     controller.state.events.append(f"{stamp} Input Living Opened")
     controller.state.events.append(f"{stamp} Area Alarm Failure To ARM By User Jane Citizen")
     await _refresh(hass, entry)
@@ -1788,7 +1788,7 @@ async def test_late_logbook_lines_say_when(hass: HomeAssistant, controller) -> N
     await _setup(hass, entry)
     logged = async_capture_events(hass, EVENT_LOGBOOK)
     late = controller.clock - timedelta(minutes=5)
-    controller.state.events.append(f"Sun {late:%d/%m/%Y %H:%M:%S} Door Gate Locked By Home Assistant")
+    controller.state.events.append(f"{late:%a %d/%m/%Y %H:%M:%S} Door Gate Locked By Home Assistant")
     await _refresh(hass, entry)
     assert logged and logged[-1].data["message"] == f"locked by Home Assistant (at {late:%H:%M})"
 
@@ -1849,7 +1849,7 @@ async def test_late_emergency_still_alerts(hass: HomeAssistant, controller) -> N
     await _setup(hass, entry)
     alerts = async_capture_events(hass, EVENT_EMERGENCY)
     early = controller.clock - timedelta(minutes=5)
-    controller.state.events.append(f"Sun {early:%d/%m/%Y %H:%M:%S} User Jane Citizen Duress Front Door")
+    controller.state.events.append(f"{early:%a %d/%m/%Y %H:%M:%S} User Jane Citizen Duress Front Door")
     controller.log("Area Alarm Disarmed By Home Assistant")  # newer line: the duress is "caught up"
     await _refresh(hass, entry)
     assert alerts and alerts[0].data["type"] == "duress"

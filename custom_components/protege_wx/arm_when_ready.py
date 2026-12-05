@@ -213,7 +213,9 @@ class ArmWhenReady:
                 self._finish(panel, RESULT_CANCELLED)
                 continue
             if not wait.busy and self._ready(area_id, wait.mode, panel):
-                self.hass.async_create_task(self._try(panel, wait))
+                self.coordinator.config_entry.async_create_task(
+                    self.hass, self._try(panel, wait), "protege_wx arm when ready"
+                )
 
     async def _try(self, panel: ProtegeArea, wait: _Wait) -> None:
         area_id = panel.rec_id

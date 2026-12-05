@@ -137,7 +137,9 @@ class AlarmoSync:
         protege = _target(self.hass.states.get(area.entity_id))
         alarmo = _target(self.hass.states.get(self.alarmo_entity))
         if protege is not None and alarmo is not None and protege != alarmo:
-            self.hass.async_create_task(self._to_alarmo(protege))
+            self.entry.async_create_task(
+                self.hass, self._to_alarmo(protege), "protege_wx alarmo sync"
+            )
 
     def _ours(self, state: State) -> bool:
         context = state.context
@@ -169,7 +171,9 @@ class AlarmoSync:
                 self._sent_protege = None  # the sync did this; match it once only
                 return
             if _target(self.hass.states.get(self.alarmo_entity)) != new_target:
-                self.hass.async_create_task(self._to_alarmo(new_target))
+                self.entry.async_create_task(
+                    self.hass, self._to_alarmo(new_target), "protege_wx alarmo sync"
+                )
             return
 
         # Alarmo changed.
@@ -181,7 +185,9 @@ class AlarmoSync:
             # Alarmo resetting itself after its own alarm, not a person disarming.
             return
         if _target(self.hass.states.get(area.entity_id)) != new_target:
-            self.hass.async_create_task(self._to_protege(new_target))
+            self.entry.async_create_task(
+                self.hass, self._to_protege(new_target), "protege_wx alarmo sync"
+            )
 
     async def _to_alarmo(self, target: str) -> None:
         context = Context()

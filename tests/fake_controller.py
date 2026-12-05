@@ -93,7 +93,7 @@ class FakeController:
 
     def log(self, text: str) -> None:
         self.clock += timedelta(seconds=1)
-        self.state.events.append(f"Sun {self.clock:%d/%m/%Y %H:%M:%S} {text}")
+        self.state.events.append(f"{self.clock:%a %d/%m/%Y %H:%M:%S} {text}")
 
     def open_input(self, rec: int) -> None:
         self.state.inputs[rec][0] = 1
@@ -252,7 +252,7 @@ class FakeController:
             if open_zones and not force:
                 for i in open_zones:
                     self.state.events.append(
-                        f"Sun {self.clock + timedelta(seconds=1):%d/%m/%Y %H:%M:%S} "
+                        f"{self.clock + timedelta(seconds=1):%a %d/%m/%Y %H:%M:%S} "
                         f"Input {self.state.names['GXT_INPUTS_TBL'][i]} Opened"
                     )
                 self.log(f"Area {area} Failure To ARM By Home Assistant")

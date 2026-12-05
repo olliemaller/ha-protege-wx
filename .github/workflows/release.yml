@@ -44,8 +44,9 @@ jobs:
 
       - name: Release notes from CHANGELOG.md
         if: steps.check.outputs.new == 'true'
+        env:
+          version: ${{ steps.check.outputs.version }}
         run: |
-          version="${{ steps.check.outputs.version }}"
           awk -v v="$version" '
             /^## / { if (found) exit; if (index($0, "## " v) == 1) { found = 1; next } }
             found { print }
@@ -59,8 +60,8 @@ jobs:
         if: steps.check.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          v: ${{ steps.check.outputs.version }}
         run: |
-          v="${{ steps.check.outputs.version }}"
           gh release create "v$v" protege_wx.zip --target "$GITHUB_SHA" --title "v$v" --notes-file notes.md
 
   zip:

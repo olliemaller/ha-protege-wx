@@ -4,7 +4,7 @@
 the logbook shows as "<name> <message>", for example::
 
     Alarm          armed (home) by Home Assistant
-    Front Door     access granted to Mark Maller (PIN)
+    Front Door     access granted to Sam Example (PIN)
     Alarm          failed to arm: Living and Kitchen open
     Gate           unlocked by Front Door
     Mains Failure  trouble started

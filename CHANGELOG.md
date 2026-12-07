@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.2
+
+Released 7 December 2026.
+
+- Fixed: the Alarmo sync and arm-when-ready tasks belong to the config entry, so they are stopped and awaited when the integration unloads instead of running on.
+- Tests no longer fail on some days of the month (event-log stamps now use the real weekday), and use a made-up user name.
+- Workflows: the Validate token is read-only, hassfest and the HACS action are pinned to commits, and the release workflow passes the version through the environment.
+
 ## 0.9.1
 
 Released 30 November 2026.

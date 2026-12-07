@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Removed an empty `custom_components/__init__.py`. Home Assistant loads `custom_components` as a namespace package, and nothing imported it.
+
 ## 0.9.2
 
 Released 7 December 2026.

@@ -2121,7 +2121,7 @@ async def test_trigger_access_granted_filters_people(hass: HomeAssistant, contro
             "options": {"people": ["jane citizen"], "method": "pin"},
         },
     )
-    controller.log("User Mark Maller Entry Granted Front Door Using User By Pin")
+    controller.log("User Sam Example Entry Granted Front Door Using User By Pin")
     await _refresh(hass, entry)
     assert fired == []
     controller.log("User Jane Citizen Entry Granted Gate Using User By Pin")

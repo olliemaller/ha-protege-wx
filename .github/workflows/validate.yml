@@ -61,8 +61,18 @@ jobs:
         run: |
           python - <<'PY' > assist-requirements.txt
           import json, pathlib, homeassistant
-          manifest = pathlib.Path(homeassistant.__file__).parent / "components/conversation/manifest.json"
-          print("\n".join(json.loads(manifest.read_text())["requirements"]))
+          # Conversation and its dependencies, plus tts: 2025.7 conversation imports tts (mutagen) without declaring it.
+          components = pathlib.Path(homeassistant.__file__).parent / "components"
+          todo, seen, reqs = ["conversation", "tts"], set(), set()
+          while todo:
+              name = todo.pop()
+              if name in seen or not (components / name / "manifest.json").exists():
+                  continue
+              seen.add(name)
+              manifest = json.loads((components / name / "manifest.json").read_text())
+              reqs.update(manifest.get("requirements", []))
+              todo += manifest.get("dependencies", [])
+          print("\n".join(sorted(reqs)))
           PY
           pip install -r assist-requirements.txt
       - run: ruff check custom_components tests

@@ -93,7 +93,7 @@ Needs a Protege WX with its web interface turned on over HTTP, and Home Assistan
 - **Wrong PINs lock out.** After 5 wrong PINs in 5 minutes every PIN is blocked for 5 minutes, doubling with each lockout in a row up to a day, until a right PIN is entered. Home Assistant shows a notification, and restarting doesn't clear it.
 - **Only admins** can turn a user's PIN on or off with `protege_wx.set_user_enabled`, as with editing users in the options. Automations and scripts still can.
 - **Force arm follows the area's switches.** If **Allow arm away** or **Allow arm night** is off, the matching Force arm button refuses, as the alarm panel does.
-- **Outputs can need a PIN.** Optional, off by default: pick outputs wired to a door strike or gate under **Configure**, and they only turn on with a disarm PIN through `protege_wx.pulse_output`.
+- **Outputs can need a PIN.** Optional, off by default: pick outputs wired to a door strike or gate under **Configure**, and, once you add PIN users, they only turn on with a disarm PIN through `protege_wx.pulse_output`.
 - **A refused reading doesn't blank the panel.** If the controller refuses one status table once (it's busy), the last readings stay. After 3 refusals in a row only that table's entities go unavailable, and setup names the missing operator permission.
 
 More in [How it protects your controller](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/How-it-protects-your-controller.md).

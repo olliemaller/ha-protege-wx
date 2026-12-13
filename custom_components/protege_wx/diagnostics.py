@@ -1,7 +1,7 @@
 """Diagnostics for the ICT Protege WX integration.
 
 Diagnostics are meant to be attached to bug reports, so credentials, the
-host, serial number, PIN hashes and people's names in event-log lines are
+host, serial number, MAC address, PIN hashes and people's names in event-log lines are
 redacted. Nothing extra is requested from the controller.
 """
 from __future__ import annotations
@@ -15,11 +15,11 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
 from . import ProtegeConfigEntry
-from .const import CONF_SERIAL, OPT_ALARMO_CODE, OPT_PANEL_CODE, OPT_USERS
+from .const import CONF_MAC, CONF_SERIAL, OPT_ALARMO_CODE, OPT_PANEL_CODE, OPT_USERS
 
 TO_REDACT = {
-    CONF_PASSWORD, CONF_USERNAME, CONF_HOST, CONF_SERIAL, OPT_PANEL_CODE, OPT_USERS, OPT_ALARMO_CODE,
-    "serial", "SerialNumber", "IPAddress",
+    CONF_PASSWORD, CONF_USERNAME, CONF_HOST, CONF_SERIAL, CONF_MAC, OPT_PANEL_CODE, OPT_USERS,
+    OPT_ALARMO_CODE, "serial", "SerialNumber", "IPAddress",
 }
 
 # "... By User Jane Citizen", "User Jane Citizen Entry Granted ...", "... By Jane Citizen"

@@ -3,7 +3,7 @@
 ## Requirements
 
 - An ICT Protege WX with its **web interface** turned on over **plain HTTP**. Port 7377 is the usual default.
-- Home Assistant **2025.6** or newer. The integration's own icon shows from **2026.3**.
+- Home Assistant **2025.7.2** or newer. The integration's own icon shows from **2026.3**.
 - A controller **operator** for Home Assistant (see [Setup](Setup.md)).
 
 > [!NOTE]
@@ -33,7 +33,7 @@ You don't need to pick one: the integration tries both. Tested on one real contr
 
 Updates appear under **Settings** > **Updates** with the release notes. After an update, the repair under **Settings** > **System** > **Repairs** restarts Home Assistant for you. To try pre-releases, turn on the repository's **Pre-release** switch on its Marketplace device page.
 
-## HACS (Home Assistant 2025.6 to 2026.10)
+## HACS (Home Assistant 2025.7.2 to 2026.10)
 
 1. Select the button above, or in **HACS** open the ⋮ menu > **Custom repositories**, add `https://github.com/olliemaller/ha-protege-wx` and choose type **Integration**.
 2. Download **ICT Protege WX**.

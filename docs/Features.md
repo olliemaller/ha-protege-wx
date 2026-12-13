@@ -43,7 +43,7 @@ Some entities start disabled, so they don't clutter your dashboards: everything 
 
 ## Areas: Allow arm switches
 
-Each area has **Allow arm away**, **Allow arm home** and **Allow arm night** switches (configuration). Turn one off to stop Home Assistant, the alarm card and voice assistants offering that mode for the area. Keypads are unaffected.
+Each area has **Allow arm away**, **Allow arm home** and **Allow arm night** switches (configuration). Turn one off to stop Home Assistant, the alarm card and voice assistants offering that mode for the area; the matching Force arm button refuses too. Keypads are unaffected.
 
 ## Zones
 

@@ -63,7 +63,13 @@ from .const import (
     OPT_ALARMO_ENTITY,
     OPT_OUTPUTS,
 )
-from .coordinator import ProtegeCoordinator, ProtegeSite, async_discover
+from .coordinator import (
+    ProtegeCoordinator,
+    ProtegeSite,
+    async_discover,
+    async_entry_pin_guard,
+    async_remove_pin_guard,
+)
 from .entity import controller_device, controller_uid, object_identifier
 from .health import entry_health
 from .visitor import VisitorUnlocks, async_hand_over_visitors
@@ -149,20 +155,26 @@ _ACTIONS: dict[str, tuple[str, str, dict[Any, Any]]] = {
     "pulse_output": (
         Platform.SWITCH,
         "async_service_pulse",
-        {vol.Required("seconds"): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_TIMED_SECONDS))},
+        {
+            vol.Required("seconds"): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_TIMED_SECONDS)),
+            vol.Optional("code"): cv.string,
+        },
     ),
 }
+
+# Editing PIN users needs an admin in the options, so these do too.
+_ADMIN_ACTIONS = {"set_user_enabled"}
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the actions once, so they exist even before an entry loads."""
     for name, (entity_domain, method, fields) in _ACTIONS.items():
-        hass.services.async_register(
-            DOMAIN,
-            name,
-            partial(_async_handle_action, hass, entity_domain, method),
-            schema=cv.make_entity_service_schema(fields),
-        )
+        handler = partial(_async_handle_action, hass, entity_domain, method)
+        schema = cv.make_entity_service_schema(fields)
+        if name in _ADMIN_ACTIONS:
+            async_register_admin_service(hass, DOMAIN, name, handler, schema)
+        else:
+            hass.services.async_register(DOMAIN, name, handler, schema=schema)
     # Admins only (automations and scripts run without a user, so they can).
     async_register_admin_service(hass, DOMAIN, "lockdown", partial(_async_lockdown, hass))
     return True
@@ -281,7 +293,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> b
             hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_PROTOCOL: client.protocol}
             )
-        coordinator = ProtegeCoordinator(hass, entry, client, site)
+        coordinator = ProtegeCoordinator(
+            hass, entry, client, site, await async_entry_pin_guard(hass, entry.entry_id)
+        )
         _register_devices(hass, entry, coordinator)
         await coordinator.async_config_entry_first_refresh()
     except ProtegeAuthError as err:
@@ -423,6 +437,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> 
     the login guards, PIN guard and health tracker kept across reloads."""
     from homeassistant.helpers.storage import Store
 
+    await async_remove_pin_guard(hass, entry.entry_id)
     data: dict[Any, Any] = hass.data.get(DOMAIN, {})
     for key in [k for k in data if isinstance(k, tuple) and entry.entry_id in k]:
         data.pop(key)

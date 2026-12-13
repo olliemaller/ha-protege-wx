@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import statistics
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -38,6 +39,7 @@ from aioprotegewx import (
     ParsedEvent,
     ProtegeAuthError,
     ProtegeClient,
+    ProtegeCommandError,
     ProtegeError,
     ProtegeEvent,
 )
@@ -55,6 +57,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -77,6 +80,7 @@ from .const import (
     OPT_IDLE_SCAN_INTERVAL,
     OPT_NOTIFY_FAILED_ARM,
     OPT_OUTPUTS,
+    OPT_OUTPUTS_PIN,
     OPT_SCAN_INTERVAL,
 )
 from .describe import describe
@@ -104,6 +108,10 @@ _MAX_PAGES_BACK = 3
 # Polls that may fail in a row, keeping the last readings, before entities
 # go unavailable: one dropped request shouldn't blank the whole controller.
 TOLERATED_POLL_FAILURES = 2
+# A status table refused this many polls in a row reads as empty (its
+# entities go unavailable). Fewer keep the last readings: a busy controller
+# refuses now and then too.
+REFUSALS_BEFORE_EMPTY = 3
 
 ARM_OK = "ok"
 ARM_FAILED = "failed"
@@ -112,42 +120,93 @@ ARM_UNCONFIRMED = "unconfirmed"
 
 class PinGuard:
     """Slows down PIN guessing: after ``MAX_FAILURES`` wrong PINs within
-    ``WINDOW`` seconds, every PIN is refused for ``LOCKOUT`` seconds."""
+    ``WINDOW`` seconds, every PIN is refused for ``LOCKOUT`` seconds, doubling
+    with each lockout up to ``MAX_LOCKOUT``. A right PIN starts afresh.
+
+    Kept in a Store (wall-clock times), so a restart doesn't reset it.
+    """
 
     MAX_FAILURES = 5
     WINDOW = 300.0
     LOCKOUT = 300.0
+    MAX_LOCKOUT = 86400.0
 
-    def __init__(self) -> None:
-        self._failures: deque[float] = deque()
-        self._locked_until = 0.0
+    def __init__(
+        self, store: Store[dict[str, Any]] | None = None, saved: dict[str, Any] | None = None
+    ) -> None:
+        saved = saved or {}
+        self.store = store
+        self._failures: deque[float] = deque(float(t) for t in saved.get("failures", []))
+        self._locked_until = float(saved.get("locked_until", 0.0))
+        self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a right PIN
+        self.lock = asyncio.Lock()
+
+    def _data(self) -> dict[str, Any]:
+        return {
+            "failures": list(self._failures),
+            "locked_until": self._locked_until,
+            "lockouts": self.lockouts,
+        }
+
+    def _save(self) -> None:
+        if self.store is not None:
+            self.store.async_delay_save(self._data, 0)
 
     def check_allowed(self) -> None:
         from homeassistant.exceptions import ServiceValidationError
 
-        if time.monotonic() < self._locked_until:
+        left = self._locked_until - time.time()
+        if left > 0:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="pin_locked_out",
-                translation_placeholders={"minutes": str(int(self.LOCKOUT // 60))},
+                translation_placeholders={"minutes": str(math.ceil(left / 60))},
             )
 
-    def record_failure(self) -> None:
-        now = time.monotonic()
+    def record_failure(self) -> float | None:
+        """Count a wrong PIN. Returns the lockout in seconds if this started one."""
+        now = time.time()
         self._failures.append(now)
         while self._failures and now - self._failures[0] > self.WINDOW:
             self._failures.popleft()
+        lockout = None
         if len(self._failures) >= self.MAX_FAILURES:
-            self._locked_until = now + self.LOCKOUT
+            lockout = min(self.MAX_LOCKOUT, self.LOCKOUT * 2**self.lockouts)
+            self._locked_until = now + lockout
+            self.lockouts += 1
             self._failures.clear()
+        self._save()
+        return lockout
+
+    def record_success(self) -> None:
+        if self._failures or self.lockouts:
+            self._failures.clear()
+            self.lockouts = 0
+            self._save()
 
 
-def entry_pin_guard(hass: HomeAssistant, entry_id: str) -> PinGuard:
-    """The PIN guard for an entry, kept across reloads so reloading can't
-    reset a lockout. Removed with the entry."""
-    store: dict[Any, Any] = hass.data.setdefault(DOMAIN, {})
-    guard: PinGuard = store.setdefault(("pin_guard", entry_id), PinGuard())
+def _pin_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}.pin_guard")
+
+
+async def async_entry_pin_guard(hass: HomeAssistant, entry_id: str) -> PinGuard:
+    """The PIN guard for an entry, kept across reloads and restarts so neither
+    resets a lockout. Removed with the entry."""
+    data: dict[Any, Any] = hass.data.setdefault(DOMAIN, {})
+    key = ("pin_guard", entry_id)
+    if key not in data:
+        store = _pin_store(hass, entry_id)
+        saved = await store.async_load()
+        data.setdefault(key, PinGuard(store, saved))
+    guard: PinGuard = data[key]
     return guard
+
+
+async def async_remove_pin_guard(hass: HomeAssistant, entry_id: str) -> None:
+    guard: PinGuard | None = hass.data.get(DOMAIN, {}).pop(("pin_guard", entry_id), None)
+    # The guard's own store, so a save it has scheduled is cancelled too.
+    store = guard.store if guard and guard.store else _pin_store(hass, entry_id)
+    await store.async_remove()
 
 
 @dataclass
@@ -259,6 +318,18 @@ async def _names(client: ProtegeClient, table: str) -> dict[int, str]:
         return {}
 
 
+async def readable[T](read: Awaitable[dict[int, T]]) -> dict[int, T]:
+    """A status table the controller refuses reads as empty, as a "FAIL" reply
+    does. For one-off reads (discovery, setup); polls use ``_status``, which
+    keeps the last readings through a refusal or two.
+    """
+    try:
+        return await read
+    except ProtegeCommandError as err:
+        _LOGGER.debug("Status read refused: %s", err)
+        return {}
+
+
 async def _detail(client: ProtegeClient, table: str, rec_id: int) -> dict[str, str]:
     try:
         return await client.get_record(table, rec_id)
@@ -307,11 +378,11 @@ async def async_discover(client: ProtegeClient) -> ProtegeSite:
 
     # Fall back to whatever the live status reports, with generic names.
     for ids, names, label in (
-        (await client.area_status(), area_names, "Area"),
-        (await client.door_status(), door_names, "Door"),
-        (await client.input_status(), input_names, "Input"),
-        (await client.trouble_input_status(), trouble_names, "Trouble input"),
-        (await client.output_status(), output_names, "Output"),
+        (await readable(client.area_status()), area_names, "Area"),
+        (await readable(client.door_status()), door_names, "Door"),
+        (await readable(client.input_status()), input_names, "Input"),
+        (await readable(client.trouble_input_status()), trouble_names, "Trouble input"),
+        (await readable(client.output_status()), output_names, "Output"),
     ):
         for rec_id in ids:
             names.setdefault(rec_id, f"{label} {rec_id}")
@@ -383,6 +454,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         entry: ConfigEntry,
         client: ProtegeClient,
         site: ProtegeSite,
+        pin_guard: PinGuard,
     ) -> None:
         interval = entry.options.get(OPT_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         super().__init__(
@@ -432,7 +504,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         # Home Assistant arm modes turned off per area ("away", "home", "night"),
         # set by the area's "Allow arm ..." switches.
         self.blocked_modes: dict[int, set[str]] = {}
-        self.pin_guard = entry_pin_guard(hass, entry.entry_id)
+        self.pin_guard = pin_guard
         self.codes = UserCodes(dict(entry.options))
         # (monotonic time received, area name, zones) for recent arm failures.
         self.recent_failures: deque[tuple[float, str, list[str]]] = deque(maxlen=10)
@@ -453,6 +525,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         self.clock_drift: deque[float] = deque(maxlen=7)
         # Polls failed in a row (see TOLERATED_POLL_FAILURES).
         self.poll_failures = 0
+        # Status table -> reads refused in a row (see REFUSALS_BEFORE_EMPTY).
+        self.refusals: dict[str, int] = {}
         # Told after every poll, failed or not (the coordinator itself only
         # tells entities about the first of a run of failures).
         self._status_listeners: list[Callable[[], None]] = []
@@ -486,10 +560,26 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         Returns the user's name (None when PINs are off); raises when refused."""
         from homeassistant.exceptions import ServiceValidationError
 
-        self.pin_guard.check_allowed()
-        result = await self.hass.async_add_executor_job(self.codes.check, code, action)
-        if result.reason == "invalid_code":
-            self.pin_guard.record_failure()
+        # One check at a time, so parallel guesses can't all pass the lockout
+        # check before any of them is counted.
+        async with self.pin_guard.lock:
+            self.pin_guard.check_allowed()
+            result = await self.hass.async_add_executor_job(self.codes.check, code, action)
+            if result.reason == "invalid_code":
+                if lockout := self.pin_guard.record_failure():
+                    persistent_notification.async_create(
+                        self.hass,
+                        f"{PinGuard.MAX_FAILURES} wrong PINs in a row, so every Home Assistant PIN "
+                        f"for this controller is blocked for {int(lockout // 60)} minutes. Each "
+                        "lockout in a row doubles. If that wasn't someone you know, check who can "
+                        "reach your dashboards.",
+                        title="Protege WX PINs locked",
+                        notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
+                    )
+            elif result.allowed and result.user is not None:
+                # Only a PIN that was let through: a disabled, expired or
+                # out-of-schedule user's PIN mustn't reset the count.
+                self.pin_guard.record_success()
         if not result.allowed:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -504,6 +594,10 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         return self.codes.enabled and bool(
             self.config_entry.options.get(OPT_CODE_UNLOCK_REQUIRED, False)
         )
+
+    def output_needs_code(self, rec_id: int) -> bool:
+        """Turning this output on needs a PIN: picked in the options, and users exist."""
+        return self.codes.enabled and str(rec_id) in self.config_entry.options.get(OPT_OUTPUTS_PIN, [])
 
     async def async_authorise_unlock(self, code: str | None) -> None:
         """When unlocking needs a PIN, check it like a disarm PIN."""
@@ -720,8 +814,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             fresh = await self._read_events()
             fresh_kinds = {self.parser.parse(event).kind for _, event in fresh}
             state = ProtegeState(
-                areas=await self.client.area_status(),
-                inputs=await self.client.input_status(),
+                areas=await self._status("areas", self.client.area_status(), previous.areas),
+                inputs=await self._status("inputs", self.client.input_status(), previous.inputs),
                 doors=previous.doors,
                 trouble_inputs=previous.trouble_inputs,
                 outputs=previous.outputs,
@@ -736,11 +830,11 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 or fresh_kinds & _FULL_REFRESH_KINDS
                 or not previous.doors
             ):
-                state.doors = await self.client.door_status()
+                state.doors = await self._status("doors", self.client.door_status(), previous.doors)
                 state.doors_poll_id = poll_id
-                state.trouble_inputs = await self.client.trouble_input_status()
+                state.trouble_inputs = await self._status("trouble_inputs", self.client.trouble_input_status(), previous.trouble_inputs)
                 if self._poll_outputs:
-                    state.outputs = await self.client.output_status()
+                    state.outputs = await self._status("outputs", self.client.output_status(), previous.outputs)
                 self._last_full = now
             if self._last_health is None or now - self._last_health >= HEALTH_REFRESH_SECONDS:
                 try:
@@ -771,6 +865,20 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             state.event_seq = self._event_seq
             self.hass.loop.call_soon(self._dispatch, meaningful, state)
         return state
+
+    async def _status[T](
+        self, table: str, read: Awaitable[dict[int, T]], last: dict[int, T]
+    ) -> dict[int, T]:
+        """A status table, or the last readings while the controller refuses
+        it, until REFUSALS_BEFORE_EMPTY refusals in a row make it empty."""
+        try:
+            result = await read
+        except ProtegeCommandError as err:
+            refusals = self.refusals[table] = self.refusals.get(table, 0) + 1
+            _LOGGER.debug("Status read %s refused (%d in a row): %s", table, refusals, err)
+            return {} if refusals >= REFUSALS_BEFORE_EMPTY else last
+        self.refusals.pop(table, None)
+        return result
 
     @callback
     def _dispatch(self, events: list[ParsedEvent], state: ProtegeState) -> None:

@@ -1,8 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
+- **Needs Home Assistant 2025.7.2 or newer** (was 2025.6.0). Uses aioprotegewx 0.1.5, which needs aiohttp 3.12.14 and cryptography 44.0.1 or later; Home Assistant 2025.7.1 and older pin older versions, so the integration couldn't install there. With 0.1.5 the integration logs in again after a reply it can't decrypt (for example after the controller restarts), and after two refused new sessions in a row it waits an hour and tries once more before asking for the password again.
+- Security: `protege_wx.set_user_enabled` is admins only, like editing users in the options. Before, any Home Assistant user could turn a disabled PIN back on, or turn someone's PIN off. Automations and scripts can still run it.
+- Security: the PIN lockout doubles with each lockout in a row (5 minutes, then 10, 20 and so on, up to a day) until a PIN is accepted (a disabled, expired or out-of-schedule user's PIN doesn't count), PIN checks run one at a time so parallel guesses can't slip past it, and it is saved, so restarting Home Assistant no longer clears it. A lockout shows a notification. The PIN form now suggests 6 or more digits.
+- Fixed: the Force arm buttons ignored the area's "Allow arm away" and "Allow arm night" switches. They now refuse a mode that is turned off, as the alarm panel does.
+- Fixed: reauthentication and reconfiguring stopped with "wrong controller" for a controller found by DHCP before its serial number could be read (its MAC address stood in as its ID), once the serial became readable.
+- Privacy: diagnostics redact the controller's MAC address.
+- Security: new option "Outputs that need a PIN to turn on". Outputs wired to a door strike or gate could be switched without the unlock PIN. Picked outputs need the PIN of a user allowed to disarm, given to `protege_wx.pulse_output` (new `code` field); their switches refuse to turn on. Nothing changes until you pick outputs.
+- Docs: the README and "How it protects your controller" explain what plain HTTP exposes and recommend an isolated VLAN or firewall rule, a long operator password and an operator with only the permissions Home Assistant needs.
+- Quality scale self-assessment: dynamic devices (the Rescan button is manual) and unique config entry (no serial, no unique ID) are marked to do.
+- CI: the integration's requirements install against Home Assistant's own pins, so a conflict fails the build. Actions are pinned by commit, workflow tokens get write access only in the jobs that need it, checkouts don't keep the token, and Dependabot keeps the action pins current.
 - Removed an empty `custom_components/__init__.py`. Home Assistant loads `custom_components` as a namespace package, and nothing imported it.
+- Fixed: when the controller keeps refusing one status table (for example area status for an operator without that permission), only that table's entities go unavailable, after 3 refused polls in a row. A single refusal (the controller is busy) keeps the last readings, and a good read resets the count. Before, setup failed and retried forever, or every entity went unavailable after three polls. Setup asks again on a refusal and lists a table still refused after 3 tries in its permissions warning instead of showing "Unexpected error".
 
 ## 0.9.2
 

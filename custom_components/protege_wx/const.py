@@ -21,6 +21,7 @@ DEFAULT_IDLE_SCAN_INTERVAL: Final = 2
 BUSY_SECONDS: Final = 60
 OPT_SHOW_ARMING: Final = "show_arming"
 OPT_OUTPUTS: Final = "outputs"
+OPT_OUTPUTS_PIN: Final = "outputs_need_pin"
 OPT_INPUT_TYPES: Final = "input_types"
 OPT_USERS: Final = "users"
 OPT_CODE_ARM_REQUIRED: Final = "code_arm_required"

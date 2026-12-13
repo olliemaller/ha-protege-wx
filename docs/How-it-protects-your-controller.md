@@ -12,7 +12,17 @@ A controller whose session table filled with abandoned sessions has been seen to
 
 - **One session.** It logs in once, keeps that session, and logs out on reload and shutdown.
 - **Gentle reconnects.** A dropped session is re-established once. If the controller refuses straight away, logins pause for 30 s, doubling up to 10 minutes, and never exceed 6 in 10 minutes.
-- **No operator lockouts.** A wrong password stops all login attempts after at most two tries and asks you to sign in again.
+- **No operator lockouts.** A refused password (`FAIL:<n>`) stops all login attempts at once and asks you to sign in again. After a reply it can't decrypt (for example after the controller restarts) it logs in again. A bare refusal (`FAIL`) gets one slow retry an hour later; a third in a row stops and asks for the password.
 - **Small, cheap polls.** At the default 1 s interval, every second it reads area status, zone status and the newest event-log page. Doors, troubles and outputs are read when the log says they changed, and at least every 5 s. Health is read every minute.
 - **Honest states.** Unknown or unreadable states show as unavailable, never as a reassuring *disarmed*, *locked* or *closed*. An arm is reported as successful only after the controller confirms it.
 - **Local only.** It talks only to your controller over your own network. No cloud. The protocol code is its own library, [aioprotegewx](https://github.com/olliemaller/aioprotegewx), which Home Assistant installs for you.
+
+## Your network
+
+The web interface speaks plain HTTP, the controller's own protocol. The login is a challenge and response, so the password never crosses the network, but:
+
+- someone who records a login can try passwords offline until one matches, so a long operator password matters;
+- replies are encrypted but not signed, so someone on the path could alter them;
+- a controller found by its MAC address (DHCP) is followed to a new address on that alone.
+
+So put the controller on an isolated VLAN, or behind a firewall rule, that only Home Assistant can reach. Give Home Assistant its own operator with only the areas, doors and outputs it needs, and never expose the web interface to the internet.

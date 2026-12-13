@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from typing import Any
 
 from homeassistant.config_entries import (
@@ -13,7 +14,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 
-from .coordinator import AreaInfo, InputInfo
+from .coordinator import REFUSALS_BEFORE_EMPTY, AreaInfo, InputInfo, readable
 
 try:  # Home Assistant 2025.8+: the entry reloads itself after options change.
     from homeassistant.config_entries import OptionsFlowWithReload as _BaseOptionsFlow
@@ -26,6 +27,7 @@ from aioprotegewx import (
     TBL_INPUTS,
     ProtegeAuthError,
     ProtegeClient,
+    ProtegeCommandError,
     ProtegeConnectionError,
     ProtegeError,
     normalise_host,
@@ -66,6 +68,7 @@ from .const import (
     OPT_NIGHT_MODE,
     OPT_NOTIFY_FAILED_ARM,
     OPT_OUTPUTS,
+    OPT_OUTPUTS_PIN,
     OPT_PANEL_CODE,
     OPT_SCAN_INTERVAL,
     OPT_SHOW_ARMING,
@@ -114,8 +117,9 @@ async def validate_login(
             raise
         except ProtegeError:
             health = {}
-        # Prove the operator can at least read live status.
-        await client.area_status()
+        # Prove the operator can at least read live status. A refused table is
+        # reported by check_permissions instead of blocking setup.
+        await readable(client.area_status())
         return {
             CONF_PROTOCOL: client.protocol,
             CONF_SERIAL: (health.get("SerialNumber") or "").strip() or None,
@@ -141,16 +145,22 @@ async def check_permissions(client: ProtegeClient, health: dict[str, str]) -> li
     """Which of the things this integration reads the operator can't see.
 
     A refused request reads as empty, so "empty" is taken as "not permitted".
+    A "command failed" refusal is asked again, as polls do, since a busy
+    controller refuses now and then too.
     """
     missing: list[str] = []
 
-    async def empty(call: Awaitable[Any]) -> bool:
-        try:
-            return not await call
-        except ProtegeAuthError:
-            raise
-        except ProtegeError:
-            return True
+    async def empty(call: Callable[[], Awaitable[Any]]) -> bool:
+        for _ in range(REFUSALS_BEFORE_EMPTY):
+            try:
+                return not await call()
+            except ProtegeAuthError:
+                raise
+            except ProtegeCommandError:
+                continue
+            except ProtegeError:
+                return True
+        return True
 
     areas = {}
     try:
@@ -161,15 +171,15 @@ async def check_permissions(client: ProtegeClient, health: dict[str, str]) -> li
         pass
     if not areas:
         missing.append("areas")
-    elif await empty(client.area_status()):
+    elif await empty(client.area_status):
         missing.append("area_status")
-    if await empty(client.list_records(TBL_INPUTS)) or await empty(client.input_status()):
+    if await empty(partial(client.list_records, TBL_INPUTS)) or await empty(client.input_status):
         missing.append("inputs")
-    if not await empty(client.list_records(TBL_DOORS)) and await empty(client.door_status()):
+    if not await empty(partial(client.list_records, TBL_DOORS)) and await empty(client.door_status):
         missing.append("doors")
-    if areas and await empty(client.get_record(TBL_AREAS, next(iter(areas)))):
+    if areas and await empty(partial(client.get_record, TBL_AREAS, next(iter(areas)))):
         missing.append("details")
-    if await empty(client.events()):
+    if await empty(client.events):
         missing.append("events")
     if not health:
         missing.append("health")
@@ -207,6 +217,16 @@ def _errors_for(
         return {"base": "cannot_connect"}
     _LOGGER.exception("Unexpected error talking to the controller")
     return {"base": "unknown"}
+
+
+def _other_controller(entry: ConfigEntry, serial: str | None) -> bool:
+    """Is ``serial`` another controller's than the entry's? An entry found by
+    DHCP whose serial wasn't readable then has its MAC as unique ID, which
+    can't be compared with a serial."""
+    unique_id = entry.unique_id
+    if not serial or not unique_id or unique_id == entry.data.get(CONF_MAC):
+        return False
+    return serial != unique_id
 
 
 class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -350,7 +370,7 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
             except Exception as err:  # noqa: BLE001
                 errors = _errors_for(err, placeholders)
             else:
-                if extra[CONF_SERIAL] and entry.unique_id and extra[CONF_SERIAL] != entry.unique_id:
+                if _other_controller(entry, extra[CONF_SERIAL]):
                     return self.async_abort(reason="wrong_controller")
                 return self.async_update_reload_and_abort(
                     entry,
@@ -390,9 +410,8 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
             except Exception as err:  # noqa: BLE001
                 errors = _errors_for(err, placeholders, user_input[CONF_HOST])
             else:
-                if extra[CONF_SERIAL] and entry.unique_id:
-                    await self.async_set_unique_id(extra[CONF_SERIAL])
-                    self._abort_if_unique_id_mismatch(reason="wrong_controller")
+                if _other_controller(entry, extra[CONF_SERIAL]):
+                    return self.async_abort(reason="wrong_controller")
                 return self.async_update_reload_and_abort(
                     entry,
                     data_updates={
@@ -477,6 +496,7 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                     OPT_CODE_ARM_REQUIRED: bool(user_input.get(OPT_CODE_ARM_REQUIRED, True)),
                     OPT_CODE_UNLOCK_REQUIRED: bool(user_input.get(OPT_CODE_UNLOCK_REQUIRED, False)),
                     OPT_OUTPUTS: [str(rec_id) for rec_id in user_input.get(OPT_OUTPUTS, [])],
+                    OPT_OUTPUTS_PIN: [str(rec_id) for rec_id in user_input.get(OPT_OUTPUTS_PIN, [])],
                     OPT_VISITOR_MINUTES: int(
                         user_input.get(OPT_VISITOR_MINUTES, DEFAULT_VISITOR_MINUTES)
                     ),
@@ -485,6 +505,10 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                     ),
                 }
             )
+        output_choices = [
+            selector.SelectOptionDict(value=str(rec_id), label=f"{name} ({rec_id})")
+            for rec_id, name in site.outputs.items()
+        ]
         schema = vol.Schema(
             {
                 vol.Required(
@@ -527,10 +551,16 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                     OPT_OUTPUTS, default=options.get(OPT_OUTPUTS, [])
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=[
-                            selector.SelectOptionDict(value=str(rec_id), label=f"{name} ({rec_id})")
-                            for rec_id, name in site.outputs.items()
-                        ],
+                        options=output_choices,
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    OPT_OUTPUTS_PIN, default=options.get(OPT_OUTPUTS_PIN, [])
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=output_choices,
                         multiple=True,
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )

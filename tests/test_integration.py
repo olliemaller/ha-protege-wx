@@ -22,6 +22,7 @@ from pytest_homeassistant_custom_component.common import (
     async_capture_events,
 )
 
+from custom_components.protege_wx import coordinator as coord
 from custom_components.protege_wx.const import (
     CONF_PROTOCOL,
     DOMAIN,
@@ -177,6 +178,27 @@ async def test_reconfigure_and_wrong_controller(hass: HomeAssistant, controller)
         {CONF_HOST: controller.host, CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"},
     )
     assert result["reason"] == "wrong_controller"
+
+
+async def test_reauth_and_reconfigure_when_the_unique_id_is_the_mac(hass: HomeAssistant, controller) -> None:
+    """Found by DHCP when the serial wasn't readable: the MAC stands in, and a
+    serial read later isn't another controller."""
+    mac = "00:1b:c2:00:00:01"
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    hass.config_entries.async_update_entry(entry, unique_id=mac, data={**entry.data, "mac": mac})
+    await hass.async_block_till_done()
+    login = {CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"}
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], login)
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: controller.host, **login}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
 
 
 # ── setup and entities ──────────────────────────────────────────────────────
@@ -545,8 +567,14 @@ async def test_auth_failure_during_polling_stops_logins(hass: HomeAssistant, con
     assert controller.login_failures == 1
     assert not hass.config_entries.flow.async_progress()
     client.guard.backoff_until = 0  # let the back-off expire
-    await _refresh(hass, entry)  # second in a row: treated as a bad password
+    await _refresh(hass, entry)  # second in a row: one more try in an hour
     assert controller.login_failures == 2
+    assert not hass.config_entries.flow.async_progress()
+    await _refresh(hass, entry)  # still waiting: no login
+    assert controller.login_failures == 2
+    client.guard.backoff_until = 0  # the hour is up
+    await _refresh(hass, entry)  # third in a row: treated as a bad password
+    assert controller.login_failures == 3
     flows = hass.config_entries.flow.async_progress()
     assert flows and flows[0]["context"]["source"] == "reauth"
     assert _state(hass, "lock.gate") == "unavailable"
@@ -554,7 +582,7 @@ async def test_auth_failure_during_polling_stops_logins(hass: HomeAssistant, con
         await _refresh(hass, entry)
     with pytest.raises(Exception):  # the client refuses to log in again
         await client.area_status()
-    assert controller.login_failures == 2  # never more than two attempts
+    assert controller.login_failures == 3  # never more than three attempts
 
 
 async def test_bad_password_at_setup_starts_reauth(hass: HomeAssistant, controller) -> None:
@@ -570,9 +598,16 @@ async def test_bad_password_at_setup_starts_reauth(hass: HomeAssistant, controll
     guard.backoff_until = 0
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    # Second in a row: rejected password, stop and ask.
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    # Second in a row: maybe still a full session table, so one more try in an hour.
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert controller.login_failures == 2
+    assert guard.backoff_until - client_module.time.monotonic() > client_module.SLOW_RETRY - 60
+    guard.backoff_until = 0
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    # Third in a row: rejected password, stop and ask.
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert controller.login_failures == 3
     assert controller.sessions == {}
     flows = hass.config_entries.flow.async_progress()
     result = await hass.config_entries.flow.async_configure(
@@ -624,9 +659,11 @@ async def test_diagnostics_are_redacted(hass: HomeAssistant, controller) -> None
     controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
     controller.log("Area Alarm Disarmed By User Jane Citizen")
     await _refresh(hass, entry)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "mac": "00:1b:c2:00:00:01"})
     diag = await async_get_config_entry_diagnostics(hass, entry)
     text = str(diag)
     assert "Jane Citizen" not in text and "secret" not in text and "Alex" not in text
+    assert "00:1b:c2" not in text and diag["entry"]["data"]["mac"] == "**REDACTED**"
     assert diag["entry"]["options"]["users"] == "**REDACTED**"
     assert redact_event_text("Door Gate Unlocked By Door Front Door") == "Door Gate Unlocked By Door Front Door"
     assert redact_event_text("Area Alarm Armed By Home Assistant") == "Area Alarm Armed By Home Assistant"
@@ -758,6 +795,21 @@ async def test_force_arm_button_without_pin_rule(hass: HomeAssistant, controller
     await _setup(hass, entry)
     await hass.services.async_call("button", "press", {"entity_id": "button.alarm_force_arm_away"}, blocking=True)
     assert _state(hass, ALARM) == "armed_away"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_force_arm_buttons_respect_the_allow_arm_switches(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    switch = er.async_get(hass).async_get_entity_id("switch", DOMAIN, "A1B2C3D4_area_16_allow_away")
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call("button", "press", {"entity_id": "button.alarm_force_arm_away"}, blocking=True)
+    assert err.value.translation_key == "mode_not_allowed"
+    assert not controller.state.commands
+    assert _state(hass, ALARM) == "disarmed"
+    await hass.services.async_call("button", "press", {"entity_id": "button.alarm_force_arm_night"}, blocking=True)
+    assert _state(hass, ALARM) == "armed_night"  # night is still allowed
     await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -2634,3 +2686,71 @@ async def test_dhcp_remembers_mac_then_follows_a_move(hass: HomeAssistant) -> No
     assert result["reason"] == "already_configured"
     assert entry.data[CONF_HOST] == "192.0.2.20:7377"
     await hass.async_block_till_done()
+
+
+async def test_refused_area_status_degrades_to_unknown(hass: HomeAssistant, controller) -> None:
+    """A controller that keeps refusing area status loses the areas, not the whole entry."""
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert _state(hass, ALARM) == "unavailable"
+    assert _state(hass, "lock.front_door") == "locked"
+
+    controller.open_input(4)
+    await _refresh(hass, entry)
+    assert entry.runtime_data.coordinator.last_update_success
+    assert _state(hass, "binary_sensor.kitchen") == "on"
+
+    controller.refuse_status.clear()
+    await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "disarmed"
+
+
+async def test_user_flow_warns_when_area_status_is_refused(hass: HomeAssistant, controller) -> None:
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: controller.host, CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"},
+    )
+    assert result["type"] is FlowResultType.MENU and result["step_id"] == "permissions"
+    assert "Area status" in result["description_placeholders"]["missing"]
+
+
+async def test_one_refused_status_read_keeps_the_last_readings(hass: HomeAssistant, controller) -> None:
+    """A busy "command failed (8)" reply mustn't flip the areas to unavailable."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data.coordinator
+    assert _state(hass, ALARM) == "disarmed"
+
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    for refusals in range(1, coord.REFUSALS_BEFORE_EMPTY):
+        await _refresh(hass, entry)
+        assert coordinator.refusals["areas"] == refusals
+        assert _state(hass, ALARM) == "disarmed"
+
+    controller.refuse_status.clear()
+    await _refresh(hass, entry)
+    assert "areas" not in coordinator.refusals  # a success resets the count
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "disarmed"
+
+
+async def test_refusals_in_a_row_make_the_table_empty(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    for _ in range(coord.REFUSALS_BEFORE_EMPTY):
+        await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "unavailable"
+    assert _state(hass, "lock.front_door") == "locked"
+    assert entry.runtime_data.coordinator.last_update_success
+
+    controller.refuse_status.clear()
+    await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "disarmed"

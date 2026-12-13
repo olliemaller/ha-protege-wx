@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Removed an empty `custom_components/__init__.py`. Home Assistant loads `custom_components` as a namespace package, and nothing imported it.
-- Fixed: when the controller keeps refusing one status table (for example area status for an operator without that permission), only that table's entities go unavailable. Before, setup failed and retried forever, or every entity went unavailable after three polls. Setup now lists the refused table in its permissions warning instead of showing "Unexpected error".
+- Fixed: when the controller keeps refusing one status table (for example area status for an operator without that permission), only that table's entities go unavailable, after 3 refused polls in a row. A single refusal (the controller is busy) keeps the last readings, and a good read resets the count. Before, setup failed and retried forever, or every entity went unavailable after three polls. Setup asks again on a refusal and lists a table still refused after 3 tries in its permissions warning instead of showing "Unexpected error".
 
 ## 0.9.2
 

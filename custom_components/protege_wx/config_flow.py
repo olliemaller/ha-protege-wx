@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from typing import Any
 
 from homeassistant.config_entries import (
@@ -13,7 +14,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 
-from .coordinator import AreaInfo, InputInfo, readable
+from .coordinator import REFUSALS_BEFORE_EMPTY, AreaInfo, InputInfo, readable
 
 try:  # Home Assistant 2025.8+: the entry reloads itself after options change.
     from homeassistant.config_entries import OptionsFlowWithReload as _BaseOptionsFlow
@@ -26,6 +27,7 @@ from aioprotegewx import (
     TBL_INPUTS,
     ProtegeAuthError,
     ProtegeClient,
+    ProtegeCommandError,
     ProtegeConnectionError,
     ProtegeError,
     normalise_host,
@@ -142,16 +144,22 @@ async def check_permissions(client: ProtegeClient, health: dict[str, str]) -> li
     """Which of the things this integration reads the operator can't see.
 
     A refused request reads as empty, so "empty" is taken as "not permitted".
+    A "command failed" refusal is asked again, as polls do, since a busy
+    controller refuses now and then too.
     """
     missing: list[str] = []
 
-    async def empty(call: Awaitable[Any]) -> bool:
-        try:
-            return not await call
-        except ProtegeAuthError:
-            raise
-        except ProtegeError:
-            return True
+    async def empty(call: Callable[[], Awaitable[Any]]) -> bool:
+        for _ in range(REFUSALS_BEFORE_EMPTY):
+            try:
+                return not await call()
+            except ProtegeAuthError:
+                raise
+            except ProtegeCommandError:
+                continue
+            except ProtegeError:
+                return True
+        return True
 
     areas = {}
     try:
@@ -162,15 +170,15 @@ async def check_permissions(client: ProtegeClient, health: dict[str, str]) -> li
         pass
     if not areas:
         missing.append("areas")
-    elif await empty(client.area_status()):
+    elif await empty(client.area_status):
         missing.append("area_status")
-    if await empty(client.list_records(TBL_INPUTS)) or await empty(client.input_status()):
+    if await empty(partial(client.list_records, TBL_INPUTS)) or await empty(client.input_status):
         missing.append("inputs")
-    if not await empty(client.list_records(TBL_DOORS)) and await empty(client.door_status()):
+    if not await empty(partial(client.list_records, TBL_DOORS)) and await empty(client.door_status):
         missing.append("doors")
-    if areas and await empty(client.get_record(TBL_AREAS, next(iter(areas)))):
+    if areas and await empty(partial(client.get_record, TBL_AREAS, next(iter(areas)))):
         missing.append("details")
-    if await empty(client.events()):
+    if await empty(client.events):
         missing.append("events")
     if not health:
         missing.append("health")

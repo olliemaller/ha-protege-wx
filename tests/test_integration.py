@@ -22,6 +22,7 @@ from pytest_homeassistant_custom_component.common import (
     async_capture_events,
 )
 
+from custom_components.protege_wx import coordinator as coord
 from custom_components.protege_wx.const import (
     CONF_PROTOCOL,
     DOMAIN,
@@ -2666,3 +2667,39 @@ async def test_user_flow_warns_when_area_status_is_refused(hass: HomeAssistant, 
     )
     assert result["type"] is FlowResultType.MENU and result["step_id"] == "permissions"
     assert "Area status" in result["description_placeholders"]["missing"]
+
+
+async def test_one_refused_status_read_keeps_the_last_readings(hass: HomeAssistant, controller) -> None:
+    """A busy "command failed (8)" reply mustn't flip the areas to unavailable."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data.coordinator
+    assert _state(hass, ALARM) == "disarmed"
+
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    for refusals in range(1, coord.REFUSALS_BEFORE_EMPTY):
+        await _refresh(hass, entry)
+        assert coordinator.refusals["areas"] == refusals
+        assert _state(hass, ALARM) == "disarmed"
+
+    controller.refuse_status.clear()
+    await _refresh(hass, entry)
+    assert "areas" not in coordinator.refusals  # a success resets the count
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "disarmed"
+
+
+async def test_refusals_in_a_row_make_the_table_empty(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    for _ in range(coord.REFUSALS_BEFORE_EMPTY):
+        await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "unavailable"
+    assert _state(hass, "lock.front_door") == "locked"
+    assert entry.runtime_data.coordinator.last_update_success
+
+    controller.refuse_status.clear()
+    await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "disarmed"

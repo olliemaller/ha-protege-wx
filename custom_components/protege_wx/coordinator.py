@@ -105,6 +105,10 @@ _MAX_PAGES_BACK = 3
 # Polls that may fail in a row, keeping the last readings, before entities
 # go unavailable: one dropped request shouldn't blank the whole controller.
 TOLERATED_POLL_FAILURES = 2
+# A status table refused this many polls in a row reads as empty (its
+# entities go unavailable). Fewer keep the last readings: a busy controller
+# refuses now and then too.
+REFUSALS_BEFORE_EMPTY = 3
 
 ARM_OK = "ok"
 ARM_FAILED = "failed"
@@ -261,9 +265,9 @@ async def _names(client: ProtegeClient, table: str) -> dict[int, str]:
 
 
 async def readable[T](read: Awaitable[dict[int, T]]) -> dict[int, T]:
-    """A status table the controller refuses reads as empty, as a "FAIL" reply does.
-
-    Only that table's entities go unknown; a refusal is not a lost connection.
+    """A status table the controller refuses reads as empty, as a "FAIL" reply
+    does. For one-off reads (discovery, setup); polls use ``_status``, which
+    keeps the last readings through a refusal or two.
     """
     try:
         return await read
@@ -466,6 +470,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         self.clock_drift: deque[float] = deque(maxlen=7)
         # Polls failed in a row (see TOLERATED_POLL_FAILURES).
         self.poll_failures = 0
+        # Status table -> reads refused in a row (see REFUSALS_BEFORE_EMPTY).
+        self.refusals: dict[str, int] = {}
         # Told after every poll, failed or not (the coordinator itself only
         # tells entities about the first of a run of failures).
         self._status_listeners: list[Callable[[], None]] = []
@@ -733,8 +739,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             fresh = await self._read_events()
             fresh_kinds = {self.parser.parse(event).kind for _, event in fresh}
             state = ProtegeState(
-                areas=await readable(self.client.area_status()),
-                inputs=await readable(self.client.input_status()),
+                areas=await self._status("areas", self.client.area_status(), previous.areas),
+                inputs=await self._status("inputs", self.client.input_status(), previous.inputs),
                 doors=previous.doors,
                 trouble_inputs=previous.trouble_inputs,
                 outputs=previous.outputs,
@@ -749,11 +755,11 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 or fresh_kinds & _FULL_REFRESH_KINDS
                 or not previous.doors
             ):
-                state.doors = await readable(self.client.door_status())
+                state.doors = await self._status("doors", self.client.door_status(), previous.doors)
                 state.doors_poll_id = poll_id
-                state.trouble_inputs = await readable(self.client.trouble_input_status())
+                state.trouble_inputs = await self._status("trouble_inputs", self.client.trouble_input_status(), previous.trouble_inputs)
                 if self._poll_outputs:
-                    state.outputs = await readable(self.client.output_status())
+                    state.outputs = await self._status("outputs", self.client.output_status(), previous.outputs)
                 self._last_full = now
             if self._last_health is None or now - self._last_health >= HEALTH_REFRESH_SECONDS:
                 try:
@@ -784,6 +790,20 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             state.event_seq = self._event_seq
             self.hass.loop.call_soon(self._dispatch, meaningful, state)
         return state
+
+    async def _status[T](
+        self, table: str, read: Awaitable[dict[int, T]], last: dict[int, T]
+    ) -> dict[int, T]:
+        """A status table, or the last readings while the controller refuses
+        it, until REFUSALS_BEFORE_EMPTY refusals in a row make it empty."""
+        try:
+            result = await read
+        except ProtegeCommandError as err:
+            refusals = self.refusals[table] = self.refusals.get(table, 0) + 1
+            _LOGGER.debug("Status read %s refused (%d in a row): %s", table, refusals, err)
+            return {} if refusals >= REFUSALS_BEFORE_EMPTY else last
+        self.refusals.pop(table, None)
+        return result
 
     @callback
     def _dispatch(self, events: list[ParsedEvent], state: ProtegeState) -> None:

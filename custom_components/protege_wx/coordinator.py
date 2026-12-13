@@ -17,7 +17,7 @@ import logging
 import statistics
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -38,6 +38,7 @@ from aioprotegewx import (
     ParsedEvent,
     ProtegeAuthError,
     ProtegeClient,
+    ProtegeCommandError,
     ProtegeError,
     ProtegeEvent,
 )
@@ -259,6 +260,18 @@ async def _names(client: ProtegeClient, table: str) -> dict[int, str]:
         return {}
 
 
+async def readable[T](read: Awaitable[dict[int, T]]) -> dict[int, T]:
+    """A status table the controller refuses reads as empty, as a "FAIL" reply does.
+
+    Only that table's entities go unknown; a refusal is not a lost connection.
+    """
+    try:
+        return await read
+    except ProtegeCommandError as err:
+        _LOGGER.debug("Status read refused: %s", err)
+        return {}
+
+
 async def _detail(client: ProtegeClient, table: str, rec_id: int) -> dict[str, str]:
     try:
         return await client.get_record(table, rec_id)
@@ -307,11 +320,11 @@ async def async_discover(client: ProtegeClient) -> ProtegeSite:
 
     # Fall back to whatever the live status reports, with generic names.
     for ids, names, label in (
-        (await client.area_status(), area_names, "Area"),
-        (await client.door_status(), door_names, "Door"),
-        (await client.input_status(), input_names, "Input"),
-        (await client.trouble_input_status(), trouble_names, "Trouble input"),
-        (await client.output_status(), output_names, "Output"),
+        (await readable(client.area_status()), area_names, "Area"),
+        (await readable(client.door_status()), door_names, "Door"),
+        (await readable(client.input_status()), input_names, "Input"),
+        (await readable(client.trouble_input_status()), trouble_names, "Trouble input"),
+        (await readable(client.output_status()), output_names, "Output"),
     ):
         for rec_id in ids:
             names.setdefault(rec_id, f"{label} {rec_id}")
@@ -720,8 +733,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             fresh = await self._read_events()
             fresh_kinds = {self.parser.parse(event).kind for _, event in fresh}
             state = ProtegeState(
-                areas=await self.client.area_status(),
-                inputs=await self.client.input_status(),
+                areas=await readable(self.client.area_status()),
+                inputs=await readable(self.client.input_status()),
                 doors=previous.doors,
                 trouble_inputs=previous.trouble_inputs,
                 outputs=previous.outputs,
@@ -736,11 +749,11 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 or fresh_kinds & _FULL_REFRESH_KINDS
                 or not previous.doors
             ):
-                state.doors = await self.client.door_status()
+                state.doors = await readable(self.client.door_status())
                 state.doors_poll_id = poll_id
-                state.trouble_inputs = await self.client.trouble_input_status()
+                state.trouble_inputs = await readable(self.client.trouble_input_status())
                 if self._poll_outputs:
-                    state.outputs = await self.client.output_status()
+                    state.outputs = await readable(self.client.output_status())
                 self._last_full = now
             if self._last_health is None or now - self._last_health >= HEALTH_REFRESH_SECONDS:
                 try:

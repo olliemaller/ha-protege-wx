@@ -13,7 +13,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 
-from .coordinator import AreaInfo, InputInfo
+from .coordinator import AreaInfo, InputInfo, readable
 
 try:  # Home Assistant 2025.8+: the entry reloads itself after options change.
     from homeassistant.config_entries import OptionsFlowWithReload as _BaseOptionsFlow
@@ -114,8 +114,9 @@ async def validate_login(
             raise
         except ProtegeError:
             health = {}
-        # Prove the operator can at least read live status.
-        await client.area_status()
+        # Prove the operator can at least read live status. A refused table is
+        # reported by check_permissions instead of blocking setup.
+        await readable(client.area_status())
         return {
             CONF_PROTOCOL: client.protocol,
             CONF_SERIAL: (health.get("SerialNumber") or "").strip() or None,

@@ -2634,3 +2634,35 @@ async def test_dhcp_remembers_mac_then_follows_a_move(hass: HomeAssistant) -> No
     assert result["reason"] == "already_configured"
     assert entry.data[CONF_HOST] == "192.0.2.20:7377"
     await hass.async_block_till_done()
+
+
+async def test_refused_area_status_degrades_to_unknown(hass: HomeAssistant, controller) -> None:
+    """A controller that keeps refusing area status loses the areas, not the whole entry."""
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert _state(hass, ALARM) == "unavailable"
+    assert _state(hass, "lock.front_door") == "locked"
+
+    controller.open_input(4)
+    await _refresh(hass, entry)
+    assert entry.runtime_data.coordinator.last_update_success
+    assert _state(hass, "binary_sensor.kitchen") == "on"
+
+    controller.refuse_status.clear()
+    await _refresh(hass, entry)
+    assert _state(hass, ALARM) == "disarmed"
+
+
+async def test_user_flow_warns_when_area_status_is_refused(hass: HomeAssistant, controller) -> None:
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_HOST: controller.host, CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"},
+    )
+    assert result["type"] is FlowResultType.MENU and result["step_id"] == "permissions"
+    assert "Area status" in result["description_placeholders"]["missing"]

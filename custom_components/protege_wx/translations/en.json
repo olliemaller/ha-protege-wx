@@ -79,6 +79,7 @@
           "code_arm_required": "Require a PIN to arm",
           "code_unlock_required": "Require a PIN to unlock doors",
           "outputs": "Outputs to add as switches",
+          "outputs_need_pin": "Outputs that need a PIN to turn on",
           "visitor_minutes": "Visitor unlock time",
           "arm_when_ready_minutes": "Arm when ready time limit",
           "idle_scan_interval": "Update interval when quiet"
@@ -90,6 +91,7 @@
           "code_arm_required": "Only applies once you add users. Disarming always needs a PIN when users exist.",
           "code_unlock_required": "Off by default. Only applies once you add users. When on, unlocking a door from Home Assistant needs the PIN of a user allowed to disarm, and wrong PINs count towards the same lockout as the alarm. A door's Hold open switch and Visitor unlock button then refuse: use the protege_wx.unlock_door or protege_wx.visitor_unlock action with a code.",
           "outputs": "Outputs you pick get their own device and are turned on. Every other output is added too, turned off: turn on only the ones you want. Leave out keypad LEDs, beepers, the bell and door locks.",
+          "outputs_need_pin": "Only applies once you add users. Turning one of these on from Home Assistant needs the PIN of a user allowed to disarm, and wrong PINs count towards the same lockout. Their switches then refuse to turn on: use the protege_wx.pulse_output action with a code. Pick outputs wired to door strikes, gates or anything else that lets someone in. Turning off never needs a PIN.",
           "visitor_minutes": "How long a door's \"Visitor unlock\" button (and the protege_wx.visitor_unlock action, unless it says otherwise) holds the door unlocked before locking it again.",
           "arm_when_ready_minutes": "How long an area's \"Arm when ready\" switch (and the protege_wx.arm_when_ready action, unless it says otherwise) waits for the zones to close before giving up.",
           "idle_scan_interval": "How often to check the controller when nothing has happened for a minute. It switches to the normal interval as soon as a zone, door, delay or event changes. Set it the same as the update interval to always poll fast."
@@ -572,6 +574,9 @@
     "setup_auth_failed": {
       "message": "The controller rejected the login: {error}"
     },
+    "output_needs_pin": {
+      "message": "Turning this output on needs a PIN, and a switch can't take one. Use the protege_wx.pulse_output action with a code."
+    },
     "unlock_needs_pin": {
       "message": "Unlocking needs a PIN, and this control can't take one. Use the lock with a PIN, or the protege_wx.unlock_door or protege_wx.visitor_unlock action with a code."
     },
@@ -660,6 +665,10 @@
         "seconds": {
           "name": "Seconds",
           "description": "1 to 65535."
+        },
+        "code": {
+          "name": "PIN",
+          "description": "A user's PIN. Needed only for an output picked under \"Outputs that need a PIN to turn on\" in the integration's options."
         }
       }
     },

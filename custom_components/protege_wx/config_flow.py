@@ -68,6 +68,7 @@ from .const import (
     OPT_NIGHT_MODE,
     OPT_NOTIFY_FAILED_ARM,
     OPT_OUTPUTS,
+    OPT_OUTPUTS_PIN,
     OPT_PANEL_CODE,
     OPT_SCAN_INTERVAL,
     OPT_SHOW_ARMING,
@@ -495,6 +496,7 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                     OPT_CODE_ARM_REQUIRED: bool(user_input.get(OPT_CODE_ARM_REQUIRED, True)),
                     OPT_CODE_UNLOCK_REQUIRED: bool(user_input.get(OPT_CODE_UNLOCK_REQUIRED, False)),
                     OPT_OUTPUTS: [str(rec_id) for rec_id in user_input.get(OPT_OUTPUTS, [])],
+                    OPT_OUTPUTS_PIN: [str(rec_id) for rec_id in user_input.get(OPT_OUTPUTS_PIN, [])],
                     OPT_VISITOR_MINUTES: int(
                         user_input.get(OPT_VISITOR_MINUTES, DEFAULT_VISITOR_MINUTES)
                     ),
@@ -503,6 +505,10 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                     ),
                 }
             )
+        output_choices = [
+            selector.SelectOptionDict(value=str(rec_id), label=f"{name} ({rec_id})")
+            for rec_id, name in site.outputs.items()
+        ]
         schema = vol.Schema(
             {
                 vol.Required(
@@ -545,10 +551,16 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                     OPT_OUTPUTS, default=options.get(OPT_OUTPUTS, [])
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=[
-                            selector.SelectOptionDict(value=str(rec_id), label=f"{name} ({rec_id})")
-                            for rec_id, name in site.outputs.items()
-                        ],
+                        options=output_choices,
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    OPT_OUTPUTS_PIN, default=options.get(OPT_OUTPUTS_PIN, [])
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=output_choices,
                         multiple=True,
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )

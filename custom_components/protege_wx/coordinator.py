@@ -80,6 +80,7 @@ from .const import (
     OPT_IDLE_SCAN_INTERVAL,
     OPT_NOTIFY_FAILED_ARM,
     OPT_OUTPUTS,
+    OPT_OUTPUTS_PIN,
     OPT_SCAN_INTERVAL,
 )
 from .describe import describe
@@ -587,6 +588,10 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         return self.codes.enabled and bool(
             self.config_entry.options.get(OPT_CODE_UNLOCK_REQUIRED, False)
         )
+
+    def output_needs_code(self, rec_id: int) -> bool:
+        """Turning this output on needs a PIN: picked in the options, and users exist."""
+        return self.codes.enabled and str(rec_id) in self.config_entry.options.get(OPT_OUTPUTS_PIN, [])
 
     async def async_authorise_unlock(self, code: str | None) -> None:
         """When unlocking needs a PIN, check it like a disarm PIN."""

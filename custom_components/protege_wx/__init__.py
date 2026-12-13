@@ -155,7 +155,10 @@ _ACTIONS: dict[str, tuple[str, str, dict[Any, Any]]] = {
     "pulse_output": (
         Platform.SWITCH,
         "async_service_pulse",
-        {vol.Required("seconds"): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_TIMED_SECONDS))},
+        {
+            vol.Required("seconds"): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_TIMED_SECONDS)),
+            vol.Optional("code"): cv.string,
+        },
     ),
 }
 

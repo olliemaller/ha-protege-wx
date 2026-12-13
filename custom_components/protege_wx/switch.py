@@ -107,7 +107,7 @@ class ProtegeHoldOpenSwitch(ProtegeEntity, SwitchEntity):
             await self._command(self.coordinator.client.lock_door(self.rec_id))
             self._cancel_visitor()
 
-    async def async_service_pulse(self, seconds: int) -> None:
+    async def async_service_pulse(self, seconds: int, code: str | None = None) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="not_an_output",
@@ -156,13 +156,17 @@ class ProtegeOutputSwitch(ProtegeEntity, SwitchEntity):
         return {} if status is None else {"controller_state": status.state}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        if self.coordinator.output_needs_code(self.rec_id):
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="output_needs_pin")
         await self._command(self.coordinator.client.set_output(self.rec_id, True))
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._command(self.coordinator.client.set_output(self.rec_id, False))
 
-    async def async_service_pulse(self, seconds: int) -> None:
+    async def async_service_pulse(self, seconds: int, code: str | None = None) -> None:
         """Turn the output on for ``seconds``; the controller turns it off."""
+        if self.coordinator.output_needs_code(self.rec_id):
+            await self.coordinator.async_authorise(code, "disarm")
         await self._command(self.coordinator.client.set_output(self.rec_id, True, seconds))
 
 
@@ -218,7 +222,7 @@ class ProtegeWalkTestSwitch(ProtegeEntity, SwitchEntity):
         self._attr_is_on = False
         self.async_write_ha_state()
 
-    async def async_service_pulse(self, seconds: int) -> None:
+    async def async_service_pulse(self, seconds: int, code: str | None = None) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="not_an_output",
@@ -295,7 +299,7 @@ class ProtegeArmWhenReadySwitch(ProtegeEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         self._waits.async_cancel(self._panel())
 
-    async def async_service_pulse(self, seconds: int) -> None:
+    async def async_service_pulse(self, seconds: int, code: str | None = None) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="not_an_output",
@@ -349,7 +353,7 @@ class ProtegeAllowArmSwitch(ProtegeEntity, SwitchEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._apply(False)
 
-    async def async_service_pulse(self, seconds: int) -> None:
+    async def async_service_pulse(self, seconds: int, code: str | None = None) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="not_an_output",

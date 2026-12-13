@@ -159,3 +159,42 @@ async def test_enabled_found_output_is_polled_and_switched(hass: HomeAssistant, 
     await hass.services.async_call("switch", "turn_on", {"entity_id": BELL}, blocking=True)
     assert _state(hass, BELL) == "on"
     assert hass.states.get(BELL).name == "Protege WX controller Controller Bell 0"
+
+
+# ── outputs that need a PIN ─────────────────────────────────────────────────
+
+
+async def test_output_that_needs_a_pin(hass: HomeAssistant, controller) -> None:
+    entry = _entry(
+        controller, outputs=["120"], outputs_need_pin=["120"], users=[make_user("Alex", "1234")]
+    )
+    await _setup(hass, entry)
+    garage = "switch.garage_door_open_close"
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call("switch", "turn_on", {"entity_id": garage}, blocking=True)
+    assert err.value.translation_key == "output_needs_pin"
+    for code in (None, "0000"):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                DOMAIN, "pulse_output",
+                {"entity_id": garage, "seconds": 5, **({"code": code} if code else {})},
+                blocking=True,
+            )
+    assert not controller.state.commands
+    assert len(entry.runtime_data.coordinator.pin_guard._failures) == 1  # the wrong one counts
+    await hass.services.async_call(
+        DOMAIN, "pulse_output", {"entity_id": garage, "seconds": 5, "code": "1234"}, blocking=True
+    )
+    assert controller.state.commands[-1].endswith("Command=2&Data1=5")
+    await hass.services.async_call("switch", "turn_off", {"entity_id": garage}, blocking=True)
+    assert _state(hass, garage) == "off"  # turning off never needs a PIN
+
+
+async def test_output_pin_needs_users(hass: HomeAssistant, controller) -> None:
+    """Without users there are no PINs, so the option does nothing."""
+    entry = _entry(controller, outputs=["120"], outputs_need_pin=["120"])
+    await _setup(hass, entry)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.garage_door_open_close"}, blocking=True
+    )
+    assert _state(hass, "switch.garage_door_open_close") == "on"

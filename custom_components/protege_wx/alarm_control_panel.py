@@ -387,7 +387,8 @@ class ProtegeArea(ProtegeEntity, AlarmControlPanelEntity, RestoreEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="force_arm_needs_pin"
             )
-        await self._arm_now(mode, True)
+        # Through _arm, so the area's "Allow arm ..." switches apply here too.
+        await self._arm(mode, True, None, authorise=False)
 
     async def async_sync_to(self, target: str) -> None:
         """Follow another alarm (Alarmo): it has already checked the user."""

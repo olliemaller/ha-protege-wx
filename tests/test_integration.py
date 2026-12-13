@@ -762,6 +762,21 @@ async def test_force_arm_button_without_pin_rule(hass: HomeAssistant, controller
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_force_arm_buttons_respect_the_allow_arm_switches(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    switch = er.async_get(hass).async_get_entity_id("switch", DOMAIN, "A1B2C3D4_area_16_allow_away")
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call("button", "press", {"entity_id": "button.alarm_force_arm_away"}, blocking=True)
+    assert err.value.translation_key == "mode_not_allowed"
+    assert not controller.state.commands
+    assert _state(hass, ALARM) == "disarmed"
+    await hass.services.async_call("button", "press", {"entity_id": "button.alarm_force_arm_night"}, blocking=True)
+    assert _state(hass, ALARM) == "armed_night"  # night is still allowed
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_bypass_needs_pin_while_armed(hass: HomeAssistant, controller) -> None:
     entry = _entry(controller, users=[make_user("Alex", "1234")], code_arm_required=False)
     await _setup(hass, entry)

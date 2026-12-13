@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **Needs Home Assistant 2025.7.2 or newer** (was 2025.6.0). Uses aioprotegewx 0.1.4, which needs aiohttp 3.12.14 and cryptography 44.0.1 or later; Home Assistant 2025.7.1 and older pin older versions, so the integration couldn't install there.
 - Security: `protege_wx.set_user_enabled` is admins only, like editing users in the options. Before, any Home Assistant user could turn a disabled PIN back on, or turn someone's PIN off. Automations and scripts can still run it.

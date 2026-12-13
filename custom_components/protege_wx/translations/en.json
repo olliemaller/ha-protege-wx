@@ -679,7 +679,7 @@
     },
     "set_user_enabled": {
       "name": "Turn a PIN on or off",
-      "description": "Turn a user's PIN on or off without deleting it, for example a cleaner's PIN only on cleaning days.",
+      "description": "Turn a user's PIN on or off without deleting it, for example a cleaner's PIN only on cleaning days. Admins only.",
       "fields": {
         "user": {
           "name": "User",

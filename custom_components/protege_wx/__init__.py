@@ -153,16 +153,19 @@ _ACTIONS: dict[str, tuple[str, str, dict[Any, Any]]] = {
     ),
 }
 
+# Editing PIN users needs an admin in the options, so these do too.
+_ADMIN_ACTIONS = {"set_user_enabled"}
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the actions once, so they exist even before an entry loads."""
     for name, (entity_domain, method, fields) in _ACTIONS.items():
-        hass.services.async_register(
-            DOMAIN,
-            name,
-            partial(_async_handle_action, hass, entity_domain, method),
-            schema=cv.make_entity_service_schema(fields),
-        )
+        handler = partial(_async_handle_action, hass, entity_domain, method)
+        schema = cv.make_entity_service_schema(fields)
+        if name in _ADMIN_ACTIONS:
+            async_register_admin_service(hass, DOMAIN, name, handler, schema)
+        else:
+            hass.services.async_register(DOMAIN, name, handler, schema=schema)
     # Admins only (automations and scripts run without a user, so they can).
     async_register_admin_service(hass, DOMAIN, "lockdown", partial(_async_lockdown, hass))
     return True

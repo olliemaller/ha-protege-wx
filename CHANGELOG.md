@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Needs Home Assistant 2025.7.2 or newer** (was 2025.6.0). Uses aioprotegewx 0.1.4, which needs aiohttp 3.12.14 and cryptography 44.0.1 or later; Home Assistant 2025.7.1 and older pin older versions, so the integration couldn't install there.
+- Security: `protege_wx.set_user_enabled` is admins only, like editing users in the options. Before, any Home Assistant user could turn a disabled PIN back on, or turn someone's PIN off. Automations and scripts can still run it.
 - CI: the integration's requirements install against Home Assistant's own pins, so a conflict fails the build. Actions are pinned by commit, workflow tokens get write access only in the jobs that need it, checkouts don't keep the token, and Dependabot keeps the action pins current.
 - Removed an empty `custom_components/__init__.py`. Home Assistant loads `custom_components` as a namespace package, and nothing imported it.
 - Fixed: when the controller keeps refusing one status table (for example area status for an operator without that permission), only that table's entities go unavailable, after 3 refused polls in a row. A single refusal (the controller is busy) keeps the last readings, and a good read resets the count. Before, setup failed and retried forever, or every entity went unavailable after three polls. Setup asks again on a refusal and lists a table still refused after 3 tries in its permissions warning instead of showing "Unexpected error".

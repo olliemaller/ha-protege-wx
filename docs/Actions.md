@@ -9,7 +9,7 @@
 | `protege_wx.bypass` | zone sensor | `mode` (required): `none`, `temporary` (until disarmed) or `permanent`. `code`: a PIN | With PINs set up, bypassing a zone in an armed area needs a `code` from a user who can disarm |
 | `protege_wx.pulse_output` | output switch | `seconds` (required): 1 to 65535 | On for `seconds`, timed by the controller |
 | `protege_wx.lockdown` | none: every door on every controller | none | Lock every door, for an emergency or a night routine. See [Lockdown](#lockdown) |
-| `protege_wx.set_user_enabled` | alarm panel | `user` (required): the user's name. `enabled` (required): true or false | Turn a user's PIN on or off without opening the options, for example a cleaner's PIN only on cleaning days |
+| `protege_wx.set_user_enabled` | alarm panel | `user` (required): the user's name. `enabled` (required): true or false | Turn a user's PIN on or off without opening the options, for example a cleaner's PIN only on cleaning days. Admins only, as editing users in the options is; automations and scripts can run it |
 
 ### Why `stay` in one action and `home` in the other
 

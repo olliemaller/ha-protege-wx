@@ -33,7 +33,9 @@ rules:
   runtime-data: done
   test-before-configure: done
   test-before-setup: done
-  unique-config-entry: done
+  unique-config-entry:
+    status: todo
+    comment: The serial number is the unique ID. A controller whose serial can't be read has none, and only the exact address is compared, so the same controller added as 192.0.2.10 and 192.0.2.10:7377 makes two entries.
 
   # Silver
   action-exceptions: done
@@ -70,8 +72,8 @@ rules:
     status: done
     comment: docs/Automations.md (blueprints for notifications, auto arm and door schedules) and the examples in docs/Actions.md.
   dynamic-devices:
-    status: done
-    comment: The Rescan controller button adds areas, doors, inputs and outputs created since setup. Outputs not chosen in the options are added disabled.
+    status: todo
+    comment: The Rescan controller button adds areas, doors, inputs and outputs created since setup (outputs not chosen in the options are added disabled), but nothing finds them automatically yet.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done

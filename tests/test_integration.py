@@ -625,9 +625,11 @@ async def test_diagnostics_are_redacted(hass: HomeAssistant, controller) -> None
     controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
     controller.log("Area Alarm Disarmed By User Jane Citizen")
     await _refresh(hass, entry)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "mac": "00:1b:c2:00:00:01"})
     diag = await async_get_config_entry_diagnostics(hass, entry)
     text = str(diag)
     assert "Jane Citizen" not in text and "secret" not in text and "Alex" not in text
+    assert "00:1b:c2" not in text and diag["entry"]["data"]["mac"] == "**REDACTED**"
     assert diag["entry"]["options"]["users"] == "**REDACTED**"
     assert redact_event_text("Door Gate Unlocked By Door Front Door") == "Door Gate Unlocked By Door Front Door"
     assert redact_event_text("Area Alarm Armed By Home Assistant") == "Area Alarm Armed By Home Assistant"

@@ -86,7 +86,7 @@ Both work without the licence. This one adds the [alarm card](https://github.com
 Needs a Protege WX with its web interface turned on over HTTP, and Home Assistant 2025.7.2 or newer. Tested on a real controller with web interface 2.3.x. Older web interfaces have only been tested against a simulated controller, not real hardware. Please [tell us how it went](https://github.com/olliemaller/ha-protege-wx/issues/new/choose) on yours.
 
 > [!WARNING]
-> **The controller's web interface is plain HTTP.** Anyone who can see traffic on your network can see the requests between Home Assistant and the controller and could tamper with them. The login itself is a challenge and response, so the password isn't sent, but status and commands are. Keep the controller and Home Assistant on a trusted network, ideally a separate VLAN for security devices, and never expose the web interface to the internet.
+> **The controller's web interface is plain HTTP.** Anyone who can see traffic on your network can see the requests between Home Assistant and the controller and could tamper with them. The login is a challenge and response, so the password isn't sent, but someone who records a login can try to guess the password offline, and the encrypted replies can be altered in transit. Put the controller on an isolated VLAN (or behind a firewall rule) that only Home Assistant can reach, give Home Assistant its own operator with only the permissions it needs and a long password, and never expose the web interface to the internet.
 
 ## Help and contributing
 

@@ -24,7 +24,7 @@ python tests/smoke.py
 Every push runs:
 
 - **hassfest** and the **HACS** action (which the Marketplace uses);
-- the tests on Home Assistant 2025.6 (Python 3.13, the oldest the test harness supports and the declared minimum) and the latest (Python 3.14);
+- the tests on Home Assistant 2025.7.2 (Python 3.13, the declared minimum: the first release whose own pins allow aioprotegewx 0.1.4) and the latest (Python 3.14), with the integration's requirements installed against Home Assistant's `package_constraints.txt` as Home Assistant itself does;
 - the smoke test on the latest stable and beta.
 
 ## Releasing

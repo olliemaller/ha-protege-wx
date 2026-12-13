@@ -63,7 +63,13 @@ from .const import (
     OPT_ALARMO_ENTITY,
     OPT_OUTPUTS,
 )
-from .coordinator import ProtegeCoordinator, ProtegeSite, async_discover
+from .coordinator import (
+    ProtegeCoordinator,
+    ProtegeSite,
+    async_discover,
+    async_entry_pin_guard,
+    async_remove_pin_guard,
+)
 from .entity import controller_device, controller_uid, object_identifier
 from .health import entry_health
 from .visitor import VisitorUnlocks, async_hand_over_visitors
@@ -284,7 +290,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> b
             hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_PROTOCOL: client.protocol}
             )
-        coordinator = ProtegeCoordinator(hass, entry, client, site)
+        coordinator = ProtegeCoordinator(
+            hass, entry, client, site, await async_entry_pin_guard(hass, entry.entry_id)
+        )
         _register_devices(hass, entry, coordinator)
         await coordinator.async_config_entry_first_refresh()
     except ProtegeAuthError as err:
@@ -426,6 +434,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> 
     the login guards, PIN guard and health tracker kept across reloads."""
     from homeassistant.helpers.storage import Store
 
+    await async_remove_pin_guard(hass, entry.entry_id)
     data: dict[Any, Any] = hass.data.get(DOMAIN, {})
     for key in [k for k in data if isinstance(k, tuple) and entry.entry_id in k]:
         data.pop(key)

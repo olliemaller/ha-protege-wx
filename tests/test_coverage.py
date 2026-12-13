@@ -1187,11 +1187,32 @@ from custom_components.protege_wx import coordinator as coord  # noqa: E402
 
 def test_pin_guard_forgets_old_failures() -> None:
     guard = coord.PinGuard()
-    with patch.object(coord.time, "monotonic", return_value=1000.0):
+    with patch.object(coord.time, "time", return_value=1000.0):
         guard.record_failure()
-    with patch.object(coord.time, "monotonic", return_value=1000.0 + guard.WINDOW + 1):
+    with patch.object(coord.time, "time", return_value=1000.0 + guard.WINDOW + 1):
         guard.record_failure()
     assert len(guard._failures) == 1
+
+
+def test_pin_guard_lockout_doubles_up_to_a_cap_and_a_right_pin_resets_it() -> None:
+    guard = coord.PinGuard()
+    now = 1000.0
+    lockouts = []
+    for _ in range(10):
+        with patch.object(coord.time, "time", return_value=now):
+            found = [guard.record_failure() for _ in range(guard.MAX_FAILURES)]
+        assert found[:-1] == [None] * (guard.MAX_FAILURES - 1)
+        lockouts.append(found[-1])
+        with patch.object(coord.time, "time", return_value=now + 1), pytest.raises(ServiceValidationError):
+            guard.check_allowed()
+        now += found[-1] + 1
+        with patch.object(coord.time, "time", return_value=now):
+            guard.check_allowed()  # over
+    assert lockouts[:4] == [300.0, 600.0, 1200.0, 2400.0]
+    assert lockouts[-1] == guard.MAX_LOCKOUT
+    guard.record_success()
+    with patch.object(coord.time, "time", return_value=now):
+        assert [guard.record_failure() for _ in range(guard.MAX_FAILURES)][-1] == guard.LOCKOUT
 
 
 async def test_discovery_tolerates_refusals() -> None:

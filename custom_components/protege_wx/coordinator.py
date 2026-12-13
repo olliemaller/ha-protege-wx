@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import statistics
 import time
 from collections import deque
@@ -56,6 +57,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -117,42 +119,92 @@ ARM_UNCONFIRMED = "unconfirmed"
 
 class PinGuard:
     """Slows down PIN guessing: after ``MAX_FAILURES`` wrong PINs within
-    ``WINDOW`` seconds, every PIN is refused for ``LOCKOUT`` seconds."""
+    ``WINDOW`` seconds, every PIN is refused for ``LOCKOUT`` seconds, doubling
+    with each lockout up to ``MAX_LOCKOUT``. A right PIN starts afresh.
+
+    Kept in a Store (wall-clock times), so a restart doesn't reset it.
+    """
 
     MAX_FAILURES = 5
     WINDOW = 300.0
     LOCKOUT = 300.0
+    MAX_LOCKOUT = 86400.0
 
-    def __init__(self) -> None:
-        self._failures: deque[float] = deque()
-        self._locked_until = 0.0
+    def __init__(
+        self, store: Store[dict[str, Any]] | None = None, saved: dict[str, Any] | None = None
+    ) -> None:
+        saved = saved or {}
+        self.store = store
+        self._failures: deque[float] = deque(float(t) for t in saved.get("failures", []))
+        self._locked_until = float(saved.get("locked_until", 0.0))
+        self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a right PIN
+
+    def _data(self) -> dict[str, Any]:
+        return {
+            "failures": list(self._failures),
+            "locked_until": self._locked_until,
+            "lockouts": self.lockouts,
+        }
+
+    def _save(self) -> None:
+        if self.store is not None:
+            self.store.async_delay_save(self._data, 0)
 
     def check_allowed(self) -> None:
         from homeassistant.exceptions import ServiceValidationError
 
-        if time.monotonic() < self._locked_until:
+        left = self._locked_until - time.time()
+        if left > 0:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="pin_locked_out",
-                translation_placeholders={"minutes": str(int(self.LOCKOUT // 60))},
+                translation_placeholders={"minutes": str(math.ceil(left / 60))},
             )
 
-    def record_failure(self) -> None:
-        now = time.monotonic()
+    def record_failure(self) -> float | None:
+        """Count a wrong PIN. Returns the lockout in seconds if this started one."""
+        now = time.time()
         self._failures.append(now)
         while self._failures and now - self._failures[0] > self.WINDOW:
             self._failures.popleft()
+        lockout = None
         if len(self._failures) >= self.MAX_FAILURES:
-            self._locked_until = now + self.LOCKOUT
+            lockout = min(self.MAX_LOCKOUT, self.LOCKOUT * 2**self.lockouts)
+            self._locked_until = now + lockout
+            self.lockouts += 1
             self._failures.clear()
+        self._save()
+        return lockout
+
+    def record_success(self) -> None:
+        if self._failures or self.lockouts:
+            self._failures.clear()
+            self.lockouts = 0
+            self._save()
 
 
-def entry_pin_guard(hass: HomeAssistant, entry_id: str) -> PinGuard:
-    """The PIN guard for an entry, kept across reloads so reloading can't
-    reset a lockout. Removed with the entry."""
-    store: dict[Any, Any] = hass.data.setdefault(DOMAIN, {})
-    guard: PinGuard = store.setdefault(("pin_guard", entry_id), PinGuard())
+def _pin_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}.pin_guard")
+
+
+async def async_entry_pin_guard(hass: HomeAssistant, entry_id: str) -> PinGuard:
+    """The PIN guard for an entry, kept across reloads and restarts so neither
+    resets a lockout. Removed with the entry."""
+    data: dict[Any, Any] = hass.data.setdefault(DOMAIN, {})
+    key = ("pin_guard", entry_id)
+    if key not in data:
+        store = _pin_store(hass, entry_id)
+        saved = await store.async_load()
+        data.setdefault(key, PinGuard(store, saved))
+    guard: PinGuard = data[key]
     return guard
+
+
+async def async_remove_pin_guard(hass: HomeAssistant, entry_id: str) -> None:
+    guard: PinGuard | None = hass.data.get(DOMAIN, {}).pop(("pin_guard", entry_id), None)
+    # The guard's own store, so a save it has scheduled is cancelled too.
+    store = guard.store if guard and guard.store else _pin_store(hass, entry_id)
+    await store.async_remove()
 
 
 @dataclass
@@ -400,6 +452,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         entry: ConfigEntry,
         client: ProtegeClient,
         site: ProtegeSite,
+        pin_guard: PinGuard,
     ) -> None:
         interval = entry.options.get(OPT_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         super().__init__(
@@ -449,7 +502,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         # Home Assistant arm modes turned off per area ("away", "home", "night"),
         # set by the area's "Allow arm ..." switches.
         self.blocked_modes: dict[int, set[str]] = {}
-        self.pin_guard = entry_pin_guard(hass, entry.entry_id)
+        self.pin_guard = pin_guard
         self.codes = UserCodes(dict(entry.options))
         # (monotonic time received, area name, zones) for recent arm failures.
         self.recent_failures: deque[tuple[float, str, list[str]]] = deque(maxlen=10)
@@ -508,7 +561,18 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         self.pin_guard.check_allowed()
         result = await self.hass.async_add_executor_job(self.codes.check, code, action)
         if result.reason == "invalid_code":
-            self.pin_guard.record_failure()
+            if lockout := self.pin_guard.record_failure():
+                persistent_notification.async_create(
+                    self.hass,
+                    f"{PinGuard.MAX_FAILURES} wrong PINs in a row, so every Home Assistant PIN "
+                    f"for this controller is blocked for {int(lockout // 60)} minutes. Each "
+                    "lockout in a row doubles. If that wasn't someone you know, check who can "
+                    "reach your dashboards.",
+                    title="Protege WX PINs locked",
+                    notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
+                )
+        elif result.user is not None:
+            self.pin_guard.record_success()
         if not result.allowed:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,

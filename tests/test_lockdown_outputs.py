@@ -13,7 +13,12 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import async_capture_events
 
-from custom_components.protege_wx.const import DOMAIN, EVENT_LOGBOOK, OPT_USERS, USER_ENABLED
+from custom_components.protege_wx.const import (
+    DOMAIN,
+    EVENT_LOGBOOK,
+    OPT_USERS,
+    USER_ENABLED,
+)
 from custom_components.protege_wx.users import make_user
 
 from .test_integration import (  # noqa: F401 - fixtures

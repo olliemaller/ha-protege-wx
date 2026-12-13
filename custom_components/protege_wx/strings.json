@@ -123,7 +123,7 @@
           "expires": "Last day"
         },
         "data_description": {
-          "code": "At least 4 digits. Only a salted hash is stored.",
+          "code": "At least 4 digits; 6 or more is much harder to guess. Only a salted hash is stored.",
           "enabled": "Turn off to stop this PIN without deleting it.",
           "days": "The PIN only works on these days.",
           "from_time": "Optional. The PIN works from this time each day.",

@@ -205,6 +205,46 @@ async def test_pin_lockout_survives_a_reload(hass: HomeAssistant, controller) ->
     assert ("pin_guard", entry.entry_id) not in hass.data.get(DOMAIN, {})
 
 
+async def _wrong_pins(hass: HomeAssistant, count: int) -> None:
+    for _ in range(count):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                "alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "0000"}, blocking=True
+            )
+
+
+async def test_pin_lockout_survives_a_restart_and_is_announced(
+    hass: HomeAssistant, controller, hass_storage
+) -> None:
+    entry = _entry(controller, users=[make_user("Alex", "1234")])
+    await _setup(hass, entry)
+    with patch(
+        "custom_components.protege_wx.coordinator.persistent_notification.async_create"
+    ) as create:
+        await _wrong_pins(hass, 5)
+    assert [c.kwargs["notification_id"] for c in create.call_args_list] == [
+        f"{DOMAIN}_pin_lockout_{entry.entry_id}"
+    ]
+    await _tick(hass, 1)  # the store writes
+    key = f"{DOMAIN}.{entry.entry_id}.pin_guard"
+    assert hass_storage[key]["data"]["lockouts"] == 1
+
+    # A restart: nothing in memory, only what was stored.
+    await hass.config_entries.async_unload(entry.entry_id)
+    hass.data[DOMAIN].pop(("pin_guard", entry.entry_id))
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            "alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "1234"}, blocking=True
+        )
+    assert err.value.translation_key == "pin_locked_out"
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert key not in hass_storage
+
+
 # ── smaller fixes ───────────────────────────────────────────────────────────
 
 

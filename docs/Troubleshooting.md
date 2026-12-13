@@ -4,7 +4,7 @@
 |---|---|
 | **"The controller rejected the username or password"** | Log in to the web interface with the same operator to check the details. Check the operator isn't disabled. |
 | **"The operator is locked out for … seconds"** | Too many failed logins. Wait for the time shown, then try again. |
-| **"Too many wrong PINs"** | After 5 wrong PINs in 5 minutes, every PIN is blocked for 5 minutes. Wait, then try again. |
+| **"Too many wrong PINs"** | After 5 wrong PINs in 5 minutes, every PIN is blocked for 5 minutes, doubling with each lockout in a row (up to a day) until a right PIN is entered. The message says how long is left. Restarting Home Assistant doesn't clear it. Wait, then try again. |
 | **"This integration talks to the web interface over plain HTTP"** | You entered an HTTPS address or port 443. Use the web interface's HTTP port (usually 7377). If your controller only offers HTTPS, use [ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) instead. |
 | **Can't connect** | Check you can open `http://<host>:<port>` in a browser on the same network as Home Assistant. |
 | **Away won't arm, Home works** | A zone is open (for example someone moving in a room). Check *Ready to arm* or the error message, use [Arm when ready](Arm-when-ready.md), or **Force arm away**. |

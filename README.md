@@ -88,6 +88,16 @@ Needs a Protege WX with its web interface turned on over HTTP, and Home Assistan
 > [!WARNING]
 > **The controller's web interface is plain HTTP.** Anyone who can see traffic on your network can see the requests between Home Assistant and the controller and could tamper with them. The login is a challenge and response, so the password isn't sent, but someone who records a login can try to guess the password offline, and the encrypted replies can be altered in transit. Put the controller on an isolated VLAN (or behind a firewall rule) that only Home Assistant can reach, give Home Assistant its own operator with only the permissions it needs and a long password, and never expose the web interface to the internet.
 
+## Security at a glance
+
+- **Wrong PINs lock out.** After 5 wrong PINs in 5 minutes every PIN is blocked for 5 minutes, doubling with each lockout in a row up to a day, until a right PIN is entered. Home Assistant shows a notification, and restarting doesn't clear it.
+- **Only admins** can turn a user's PIN on or off with `protege_wx.set_user_enabled`, as with editing users in the options. Automations and scripts still can.
+- **Force arm follows the area's switches.** If **Allow arm away** or **Allow arm night** is off, the matching Force arm button refuses, as the alarm panel does.
+- **Outputs can need a PIN.** Optional, off by default: pick outputs wired to a door strike or gate under **Configure**, and they only turn on with a disarm PIN through `protege_wx.pulse_output`.
+- **A refused reading doesn't blank the panel.** If the controller refuses one status table once (it's busy), the last readings stay. After 3 refusals in a row only that table's entities go unavailable, and setup names the missing operator permission.
+
+More in [How it protects your controller](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/How-it-protects-your-controller.md).
+
 ## Help and contributing
 
 - Something not working? See [Troubleshooting](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/Troubleshooting.md), then [open an issue](https://github.com/olliemaller/ha-protege-wx/issues/new/choose).

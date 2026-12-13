@@ -8,6 +8,7 @@
 | **"This integration talks to the web interface over plain HTTP"** | You entered an HTTPS address or port 443. Use the web interface's HTTP port (usually 7377). If your controller only offers HTTPS, use [ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) instead. |
 | **Can't connect** | Check you can open `http://<host>:<port>` in a browser on the same network as Home Assistant. |
 | **Away won't arm, Home works** | A zone is open (for example someone moving in a room). Check *Ready to arm* or the error message, use [Arm when ready](Arm-when-ready.md), or **Force arm away**. |
+| **Some entities unavailable, the rest fine** | The controller is refusing one status table, usually because the operator lacks that permission (for example area status). One refusal keeps the last readings; after 3 in a row that table's entities go unavailable. Give the operator the permission named in Repairs or the setup warning. |
 | **No "who did it"** | The operator needs permission to view the event log. Repairs will also tell you. |
 | **Arm when ready switch won't turn on** | Arming needs a PIN. Use the alarm card's button or the `protege_wx.arm_when_ready` action with a `code`. |
 | **Alarm card shows "Configuration error"** | Update to the latest version, restart Home Assistant, then refresh the browser or app (in the Companion app: **Settings > Reset frontend cache**). |

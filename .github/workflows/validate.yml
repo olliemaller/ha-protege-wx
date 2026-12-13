@@ -35,7 +35,7 @@ jobs:
       matrix:
         include:
           # The declared minimum (hacs.json): the first release whose own
-          # pins allow aioprotegewx 0.1.4's aiohttp and cryptography floors.
+          # pins allow aioprotegewx 0.1.5's aiohttp and cryptography floors.
           - ha: "2025.7.2"
             python: "3.13"
             harness: "pytest-homeassistant-custom-component==0.13.262"

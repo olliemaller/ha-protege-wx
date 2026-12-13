@@ -567,8 +567,14 @@ async def test_auth_failure_during_polling_stops_logins(hass: HomeAssistant, con
     assert controller.login_failures == 1
     assert not hass.config_entries.flow.async_progress()
     client.guard.backoff_until = 0  # let the back-off expire
-    await _refresh(hass, entry)  # second in a row: treated as a bad password
+    await _refresh(hass, entry)  # second in a row: one more try in an hour
     assert controller.login_failures == 2
+    assert not hass.config_entries.flow.async_progress()
+    await _refresh(hass, entry)  # still waiting: no login
+    assert controller.login_failures == 2
+    client.guard.backoff_until = 0  # the hour is up
+    await _refresh(hass, entry)  # third in a row: treated as a bad password
+    assert controller.login_failures == 3
     flows = hass.config_entries.flow.async_progress()
     assert flows and flows[0]["context"]["source"] == "reauth"
     assert _state(hass, "lock.gate") == "unavailable"
@@ -576,7 +582,7 @@ async def test_auth_failure_during_polling_stops_logins(hass: HomeAssistant, con
         await _refresh(hass, entry)
     with pytest.raises(Exception):  # the client refuses to log in again
         await client.area_status()
-    assert controller.login_failures == 2  # never more than two attempts
+    assert controller.login_failures == 3  # never more than three attempts
 
 
 async def test_bad_password_at_setup_starts_reauth(hass: HomeAssistant, controller) -> None:
@@ -592,9 +598,16 @@ async def test_bad_password_at_setup_starts_reauth(hass: HomeAssistant, controll
     guard.backoff_until = 0
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    # Second in a row: rejected password, stop and ask.
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    # Second in a row: maybe still a full session table, so one more try in an hour.
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert controller.login_failures == 2
+    assert guard.backoff_until - client_module.time.monotonic() > client_module.SLOW_RETRY - 60
+    guard.backoff_until = 0
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    # Third in a row: rejected password, stop and ask.
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert controller.login_failures == 3
     assert controller.sessions == {}
     flows = hass.config_entries.flow.async_progress()
     result = await hass.config_entries.flow.async_configure(

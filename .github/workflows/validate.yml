@@ -61,9 +61,9 @@ jobs:
         run: |
           python - <<'PY' > assist-requirements.txt
           import json, pathlib, homeassistant
-          # Conversation and its dependencies, plus tts: 2025.7 conversation imports tts (mutagen) without declaring it.
+          # Assist's whole pipeline (conversation, tts, stt, wake_word...): on 2025.7 conversation needs its packages.
           components = pathlib.Path(homeassistant.__file__).parent / "components"
-          todo, seen, reqs = ["conversation", "tts"], set(), set()
+          todo, seen, reqs = ["assist_pipeline"], set(), set()
           while todo:
               name = todo.pop()
               if name in seen or not (components / name / "manifest.json").exists():

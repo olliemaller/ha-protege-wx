@@ -139,6 +139,7 @@ class PinGuard:
         self._failures: deque[float] = deque(float(t) for t in saved.get("failures", []))
         self._locked_until = float(saved.get("locked_until", 0.0))
         self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a right PIN
+        self.lock = asyncio.Lock()
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -559,21 +560,26 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         Returns the user's name (None when PINs are off); raises when refused."""
         from homeassistant.exceptions import ServiceValidationError
 
-        self.pin_guard.check_allowed()
-        result = await self.hass.async_add_executor_job(self.codes.check, code, action)
-        if result.reason == "invalid_code":
-            if lockout := self.pin_guard.record_failure():
-                persistent_notification.async_create(
-                    self.hass,
-                    f"{PinGuard.MAX_FAILURES} wrong PINs in a row, so every Home Assistant PIN "
-                    f"for this controller is blocked for {int(lockout // 60)} minutes. Each "
-                    "lockout in a row doubles. If that wasn't someone you know, check who can "
-                    "reach your dashboards.",
-                    title="Protege WX PINs locked",
-                    notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
-                )
-        elif result.user is not None:
-            self.pin_guard.record_success()
+        # One check at a time, so parallel guesses can't all pass the lockout
+        # check before any of them is counted.
+        async with self.pin_guard.lock:
+            self.pin_guard.check_allowed()
+            result = await self.hass.async_add_executor_job(self.codes.check, code, action)
+            if result.reason == "invalid_code":
+                if lockout := self.pin_guard.record_failure():
+                    persistent_notification.async_create(
+                        self.hass,
+                        f"{PinGuard.MAX_FAILURES} wrong PINs in a row, so every Home Assistant PIN "
+                        f"for this controller is blocked for {int(lockout // 60)} minutes. Each "
+                        "lockout in a row doubles. If that wasn't someone you know, check who can "
+                        "reach your dashboards.",
+                        title="Protege WX PINs locked",
+                        notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
+                    )
+            elif result.allowed and result.user is not None:
+                # Only a PIN that was let through: a disabled, expired or
+                # out-of-schedule user's PIN mustn't reset the count.
+                self.pin_guard.record_success()
         if not result.allowed:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,

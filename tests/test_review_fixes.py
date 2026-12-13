@@ -259,3 +259,47 @@ async def test_failed_to_arm_notification_is_per_entry(hass: HomeAssistant, cont
         await hass.async_block_till_done()
     ids = [call.kwargs["notification_id"] for call in create.call_args_list]
     assert f"{DOMAIN}_failed_to_arm_{entry.entry_id}_Alarm" in ids
+
+
+async def test_a_refused_but_known_pin_does_not_reset_the_count(hass: HomeAssistant, controller) -> None:
+    from custom_components.protege_wx.const import USER_ENABLED
+
+    cleaner = {**make_user("Cleaner", "2468"), USER_ENABLED: False}
+    entry = _entry(controller, users=[make_user("Alex", "1234"), cleaner])
+    await _setup(hass, entry)
+    for _ in range(2):
+        await _wrong_pins(hass, 2)
+        with pytest.raises(ServiceValidationError) as err:  # known PIN, but disabled
+            await hass.services.async_call(
+                "alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "2468"}, blocking=True
+            )
+        assert err.value.translation_key == "user_disabled"
+    await _wrong_pins(hass, 1)  # the 5th wrong PIN
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            "alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "1234"}, blocking=True
+        )
+    assert err.value.translation_key == "pin_locked_out"
+
+
+async def test_parallel_wrong_pins_cant_slip_past_the_lockout(hass: HomeAssistant, controller) -> None:
+    import asyncio
+
+    entry = _entry(controller, users=[make_user("Alex", "1234")])
+    await _setup(hass, entry)
+
+    coordinator = entry.runtime_data.coordinator
+
+    async def attempt() -> str:
+        # Straight to the coordinator: the PIN is shared by alarm panels, locks,
+        # bypass and outputs, whose actions run in parallel with each other.
+        try:
+            await coordinator.async_authorise("0000", "disarm")
+        except ServiceValidationError as err:
+            return str(err.translation_key)
+        return "allowed"
+
+    results = await asyncio.gather(*(attempt() for _ in range(12)))
+    assert results.count("invalid_code") == 5
+    assert results.count("pin_locked_out") == 7
+    assert coordinator.pin_guard.lockouts == 1

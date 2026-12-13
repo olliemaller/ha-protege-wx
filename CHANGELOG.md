@@ -4,7 +4,7 @@
 
 - **Needs Home Assistant 2025.7.2 or newer** (was 2025.6.0). Uses aioprotegewx 0.1.4, which needs aiohttp 3.12.14 and cryptography 44.0.1 or later; Home Assistant 2025.7.1 and older pin older versions, so the integration couldn't install there.
 - Security: `protege_wx.set_user_enabled` is admins only, like editing users in the options. Before, any Home Assistant user could turn a disabled PIN back on, or turn someone's PIN off. Automations and scripts can still run it.
-- Security: the PIN lockout doubles with each lockout in a row (5 minutes, then 10, 20 and so on, up to a day) until someone enters a right PIN, and it is saved, so restarting Home Assistant no longer clears it. A lockout shows a notification. The PIN form now suggests 6 or more digits.
+- Security: the PIN lockout doubles with each lockout in a row (5 minutes, then 10, 20 and so on, up to a day) until a PIN is accepted (a disabled, expired or out-of-schedule user's PIN doesn't count), PIN checks run one at a time so parallel guesses can't slip past it, and it is saved, so restarting Home Assistant no longer clears it. A lockout shows a notification. The PIN form now suggests 6 or more digits.
 - Fixed: the Force arm buttons ignored the area's "Allow arm away" and "Allow arm night" switches. They now refuse a mode that is turned off, as the alarm panel does.
 - Fixed: reauthentication and reconfiguring stopped with "wrong controller" for a controller found by DHCP before its serial number could be read (its MAC address stood in as its ID), once the serial became readable.
 - Privacy: diagnostics redact the controller's MAC address.

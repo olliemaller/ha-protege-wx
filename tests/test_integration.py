@@ -180,6 +180,27 @@ async def test_reconfigure_and_wrong_controller(hass: HomeAssistant, controller)
     assert result["reason"] == "wrong_controller"
 
 
+async def test_reauth_and_reconfigure_when_the_unique_id_is_the_mac(hass: HomeAssistant, controller) -> None:
+    """Found by DHCP when the serial wasn't readable: the MAC stands in, and a
+    serial read later isn't another controller."""
+    mac = "00:1b:c2:00:00:01"
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    hass.config_entries.async_update_entry(entry, unique_id=mac, data={**entry.data, "mac": mac})
+    await hass.async_block_till_done()
+    login = {CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"}
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], login)
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: controller.host, **login}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+
 # ── setup and entities ──────────────────────────────────────────────────────
 
 

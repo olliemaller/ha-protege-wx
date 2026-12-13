@@ -6,6 +6,7 @@
 - Security: `protege_wx.set_user_enabled` is admins only, like editing users in the options. Before, any Home Assistant user could turn a disabled PIN back on, or turn someone's PIN off. Automations and scripts can still run it.
 - Security: the PIN lockout doubles with each lockout in a row (5 minutes, then 10, 20 and so on, up to a day) until someone enters a right PIN, and it is saved, so restarting Home Assistant no longer clears it. A lockout shows a notification. The PIN form now suggests 6 or more digits.
 - Fixed: the Force arm buttons ignored the area's "Allow arm away" and "Allow arm night" switches. They now refuse a mode that is turned off, as the alarm panel does.
+- Fixed: reauthentication and reconfiguring stopped with "wrong controller" for a controller found by DHCP before its serial number could be read (its MAC address stood in as its ID), once the serial became readable.
 - Privacy: diagnostics redact the controller's MAC address.
 - CI: the integration's requirements install against Home Assistant's own pins, so a conflict fails the build. Actions are pinned by commit, workflow tokens get write access only in the jobs that need it, checkouts don't keep the token, and Dependabot keeps the action pins current.
 - Removed an empty `custom_components/__init__.py`. Home Assistant loads `custom_components` as a namespace package, and nothing imported it.

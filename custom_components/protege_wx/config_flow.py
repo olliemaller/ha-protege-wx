@@ -218,6 +218,16 @@ def _errors_for(
     return {"base": "unknown"}
 
 
+def _other_controller(entry: ConfigEntry, serial: str | None) -> bool:
+    """Is ``serial`` another controller's than the entry's? An entry found by
+    DHCP whose serial wasn't readable then has its MAC as unique ID, which
+    can't be compared with a serial."""
+    unique_id = entry.unique_id
+    if not serial or not unique_id or unique_id == entry.data.get(CONF_MAC):
+        return False
+    return serial != unique_id
+
+
 class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for a Protege WX controller."""
 
@@ -359,7 +369,7 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
             except Exception as err:  # noqa: BLE001
                 errors = _errors_for(err, placeholders)
             else:
-                if extra[CONF_SERIAL] and entry.unique_id and extra[CONF_SERIAL] != entry.unique_id:
+                if _other_controller(entry, extra[CONF_SERIAL]):
                     return self.async_abort(reason="wrong_controller")
                 return self.async_update_reload_and_abort(
                     entry,
@@ -399,9 +409,8 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
             except Exception as err:  # noqa: BLE001
                 errors = _errors_for(err, placeholders, user_input[CONF_HOST])
             else:
-                if extra[CONF_SERIAL] and entry.unique_id:
-                    await self.async_set_unique_id(extra[CONF_SERIAL])
-                    self._abort_if_unique_id_mismatch(reason="wrong_controller")
+                if _other_controller(entry, extra[CONF_SERIAL]):
+                    return self.async_abort(reason="wrong_controller")
                 return self.async_update_reload_and_abort(
                     entry,
                     data_updates={

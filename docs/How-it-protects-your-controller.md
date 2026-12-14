@@ -19,7 +19,7 @@ A controller whose session table filled with abandoned sessions has been seen to
 
 ## Your network
 
-The web interface speaks plain HTTP, the controller's own protocol. The login is a challenge and response, so the password never crosses the network, but:
+The web interface speaks plain HTTP or HTTPS, carrying the controller's own protocol. HTTPS with the controller's self-signed certificate (Verify the SSL certificate off) hides the traffic from someone listening, but not from someone who can intercept it. The login is a challenge and response, so the password never crosses the network, but:
 
 - someone who records a login can try passwords offline until one matches, so a long operator password matters;
 - replies are encrypted but not signed, so someone on the path could alter them;

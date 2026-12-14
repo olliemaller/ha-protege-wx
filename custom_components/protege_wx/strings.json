@@ -7,12 +7,14 @@
         "data": {
           "host": "Host",
           "username": "Operator username",
-          "password": "Operator password"
+          "password": "Operator password",
+          "verify_ssl": "Verify the SSL certificate"
         },
         "data_description": {
-          "host": "IP address and HTTP port of the controller's web interface, for example 192.168.1.10:7377. http:// is optional. HTTPS isn't supported.",
+          "host": "IP address and port of the controller's web interface, for example 192.168.1.10:7377. Start it with https:// if the web interface uses HTTPS.",
           "username": "The operator name you log in to the web interface with.",
-          "password": "The password is never sent to the controller; only a challenge response is."
+          "password": "The password is never sent to the controller; only a challenge response is.",
+          "verify_ssl": "Only for an https:// address. Leave off for the self-signed certificate controllers ship with; turn on if you've installed a certificate Home Assistant trusts."
         }
       },
       "reauth_confirm": {
@@ -28,10 +30,12 @@
         "data": {
           "host": "Host",
           "username": "Operator username",
-          "password": "Operator password"
+          "password": "Operator password",
+          "verify_ssl": "Verify the SSL certificate"
         },
         "data_description": {
-          "host": "IP address and HTTP port of the controller's web interface. http:// is optional. HTTPS isn't supported."
+          "host": "IP address and port of the controller's web interface. Start it with https:// if the web interface uses HTTPS.",
+          "verify_ssl": "Only for an https:// address. Leave off for the self-signed certificate controllers ship with; turn on if you've installed a certificate Home Assistant trusts."
         }
       },
       "permissions": {
@@ -44,11 +48,11 @@
       }
     },
     "error": {
-      "cannot_connect": "Can't reach a Protege WX web interface at that address. Check the IP address and port.",
+      "cannot_connect": "Can't reach a Protege WX web interface at that address. Check the IP address and port, and https:// if the web interface uses HTTPS. If Verify the SSL certificate is on, a self-signed certificate fails.",
       "invalid_auth": "The controller rejected the username or password. Repeated failures lock the operator out for a while.",
       "locked_out": "The operator is locked out for {seconds} seconds after too many failed logins. Wait, then try again.",
       "unknown": "Unexpected error. Check the Home Assistant log.",
-      "https_not_supported": "This integration talks to the web interface over plain HTTP (usually port 7377), not HTTPS. Enter the HTTP address and port. If your controller only offers HTTPS, or you have the Automation and Control licence, use the ICT Protege integration instead: {https_integration_url}"
+      "use_https": "Port 443 is usually HTTPS. Start the address with https://, for example https://192.0.2.10."
     },
     "abort": {
       "already_configured": "This controller is already set up.",
@@ -82,7 +86,8 @@
           "outputs_need_pin": "Outputs that need a PIN to turn on",
           "visitor_minutes": "Visitor unlock time",
           "arm_when_ready_minutes": "Arm when ready time limit",
-          "idle_scan_interval": "Update interval when quiet"
+          "idle_scan_interval": "Update interval when quiet",
+          "verify_ssl": "Verify the SSL certificate"
         },
         "data_description": {
           "scan_interval": "How often to read area and zone status and the event log. 1 second is quick and light; doors and troubles are read at least every 5 seconds.",
@@ -94,7 +99,8 @@
           "outputs_need_pin": "Only applies once you add users. Turning one of these on from Home Assistant needs the PIN of a user allowed to disarm, and wrong PINs count towards the same lockout. Their switches then refuse to turn on: use the protege_wx.pulse_output action with a code. Pick outputs wired to door strikes, gates or anything else that lets someone in. Turning off never needs a PIN.",
           "visitor_minutes": "How long a door's \"Visitor unlock\" button (and the protege_wx.visitor_unlock action, unless it says otherwise) holds the door unlocked before locking it again.",
           "arm_when_ready_minutes": "How long an area's \"Arm when ready\" switch (and the protege_wx.arm_when_ready action, unless it says otherwise) waits for the zones to close before giving up.",
-          "idle_scan_interval": "How often to check the controller when nothing has happened for a minute. It switches to the normal interval as soon as a zone, door, delay or event changes. Set it the same as the update interval to always poll fast."
+          "idle_scan_interval": "How often to check the controller when nothing has happened for a minute. It switches to the normal interval as soon as a zone, door, delay or event changes. Set it the same as the update interval to always poll fast.",
+          "verify_ssl": "Only for an https:// address. Leave off for the self-signed certificate controllers ship with; turn on if you've installed a certificate Home Assistant trusts."
         }
       },
       "inputs": {

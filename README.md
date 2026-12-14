@@ -70,8 +70,7 @@ There are two Home Assistant integrations for Protege WX, and they're made to si
 
 | Your controller | Use |
 |---|---|
-| Web interface over **plain HTTP** (usually port 7377), including older firmware | **This one** |
-| Web interface over **HTTPS** (firmware 4.00.1676 or later) | **[ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant)** by caboose014 |
+| Web interface over **plain HTTP** (usually port 7377), including older firmware, or **HTTPS** | **This one** |
 | Has the **Automation and Control** licence | **[ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant)** by caboose014: the panel pushes changes instantly and checks codes itself |
 
 Both work without the licence. This one adds the [alarm card](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/Alarm-card.md), [Arm when ready](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/Arm-when-ready.md), Alarmo sync, automation triggers and Assist questions. Set up only one of them for each controller, so the panel isn't polled twice.
@@ -80,13 +79,13 @@ Both work without the licence. This one adds the [alarm card](https://github.com
 
 1. **Install** from the Marketplace (Home Assistant 2026.11+) or HACS with the button above. [Other ways](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/Installation.md).
 2. **Create an operator** for Home Assistant in the Protege web interface, with a 15-minute session timeout. [Details](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/Setup.md).
-3. **Add the integration** with the web interface address (for example `192.168.1.10:7377`) and the operator's login.
+3. **Add the integration** with the web interface address (for example `192.168.1.10:7377`, or `https://192.0.2.10` for HTTPS) and the operator's login.
 4. **Add the card**: search for **Protege WX alarm** in the dashboard editor.
 
-Needs a Protege WX with its web interface turned on over HTTP, and Home Assistant 2025.7.2 or newer. Tested on a real controller with web interface 2.3.x. Older web interfaces have only been tested against a simulated controller, not real hardware. Please [tell us how it went](https://github.com/olliemaller/ha-protege-wx/issues/new/choose) on yours.
+Needs a Protege WX with its web interface turned on over HTTP or HTTPS, and Home Assistant 2025.7.2 or newer. Tested on a real controller with web interface 2.3.x over HTTP. HTTPS and older web interfaces have only been tested against a simulated controller, not real hardware. Please [tell us how it went](https://github.com/olliemaller/ha-protege-wx/issues/new/choose) on yours.
 
 > [!WARNING]
-> **The controller's web interface is plain HTTP.** Anyone who can see traffic on your network can see the requests between Home Assistant and the controller and could tamper with them. The login is a challenge and response, so the password isn't sent, but someone who records a login can try to guess the password offline, and the encrypted replies can be altered in transit. Put the controller on an isolated VLAN (or behind a firewall rule) that only Home Assistant can reach, give Home Assistant its own operator with only the permissions it needs and a long password, and never expose the web interface to the internet.
+> **Plain HTTP isn't private.** Anyone who can see traffic on your network can see the requests between Home Assistant and the controller and could tamper with them. The login is a challenge and response, so the password isn't sent, but someone who records a login can try to guess the password offline, and the encrypted replies can be altered in transit. Put the controller on an isolated VLAN (or behind a firewall rule) that only Home Assistant can reach, give Home Assistant its own operator with only the permissions it needs and a long password, and never expose the web interface to the internet. HTTPS hides the traffic from someone only listening, but with the controller's self-signed certificate (Verify the SSL certificate off) it doesn't stop someone who can intercept it, so the same advice applies.
 
 ## Security at a glance
 
@@ -106,7 +105,7 @@ More in [How it protects your controller](https://github.com/olliemaller/ha-prot
 
 ## Credits
 
-- **[ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) by caboose014**, the Home Assistant integration for Protege that inspired this one. Its author kindly credits and links this project too. If your panel uses HTTPS or has the Automation and Control licence, use theirs.
+- **[ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) by caboose014**, the Home Assistant integration for Protege that inspired this one. Its author kindly credits and links this project too. If your panel has the Automation and Control licence, use theirs.
 - **[protege-wx-cli](https://github.com/mitchell-johnson/protege-wx-cli) by Mitchell Johnson**, whose protocol work this builds on (MIT).
 
 [More credits](https://github.com/olliemaller/ha-protege-wx/blob/main/docs/Development.md#credits).

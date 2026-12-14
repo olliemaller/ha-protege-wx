@@ -251,9 +251,9 @@ async def test_reauth_and_reconfigure_errors(hass: HomeAssistant, controller) ->
 
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: "https://192.0.2.5", **LOGIN}
+        result["flow_id"], {CONF_HOST: "127.0.0.1:443", **LOGIN}
     )
-    assert result["errors"] == {"base": "https_not_supported"}
+    assert result["errors"] == {"base": "use_https"}
 
 
 async def test_dhcp_move_reloads_a_loaded_entry(hass: HomeAssistant, controller) -> None:

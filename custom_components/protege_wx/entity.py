@@ -41,7 +41,7 @@ def controller_device(coordinator: ProtegeCoordinator) -> DeviceInfo:
         model=site.model,
         serial_number=site.serial,
         sw_version=site.firmware,
-        configuration_url=f"http://{coordinator.client.host}",
+        configuration_url=coordinator.client.url,
     )
 
 

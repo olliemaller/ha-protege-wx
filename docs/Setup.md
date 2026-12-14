@@ -22,7 +22,8 @@ If the controller gets its address by DHCP, it may already be waiting under **Se
 > [!NOTE]
 > Discovery matches any device whose network address (MAC) starts with ICT's prefix, `00:1B:C2`. Other ICT products, such as a GX controller or a reader module, can show up too. Check the address before you add it, and ignore any that aren't a WX controller. Otherwise go to **Settings > Devices & services > Add integration > ICT Protege WX** and enter:
 
-- **Host:** the web interface address and port, for example `192.168.1.10:7377`. `http://` is optional. HTTPS isn't supported; see [Installation](Installation.md).
+- **Host:** the web interface address and port, for example `192.168.1.10:7377`. `http://` is optional. If the web interface uses HTTPS, start with `https://`, for example `https://192.0.2.10`.
+- **Verify the SSL certificate:** only for an `https://` address. Leave it off for the self-signed certificate controllers ship with. Turn it on if you've installed a certificate Home Assistant trusts. You can change it later in the options.
 - **Operator username and password.** The password itself is never sent to the controller: the controller sends a one-off random value, and Home Assistant answers with a value worked out from it and the password (a challenge and response), which is useless to anyone who sees it.
 
 Setup checks what the operator can see. If something's hidden (the event log, record details, doors), it tells you what that costs, so you can fix the role and re-check, or carry on.
@@ -44,6 +45,7 @@ Areas, doors, inputs, trouble inputs and outputs are discovered with their names
   - outputs that need a PIN to turn on (only applies once you add users), for outputs wired to door strikes or gates. Their switches then refuse to turn on: use `protege_wx.pulse_output` with a `code`. Turning off never needs one
   - visitor unlock time (1 to 240 minutes, default 15)
   - how long [Arm when ready](Arm-when-ready.md) waits (1 to 240 minutes, default 30)
+  - whether to verify the SSL certificate (off by default; only for an `https://` address)
 - **Alarm areas:** per area, what Night arms as (instant, stay or off), and the exit and entry delays (0 to 600 s). Only areas with inputs are listed, and only the Night modes the controller allows. Delays the controller reports are filled in for you; otherwise the defaults are 60 s exit and 30 s entry.
 - **Input types:** motion, door, window, smoke and so on, per input.
 - **Users and PINs:** add, edit or remove users and choose whether each can arm and disarm. PINs are at least 4 digits and must be different for each user; use 6 or more, which take far longer to guess. Only a salted hash of each PIN is stored: a one-way scramble of the PIN mixed with random data, so the PIN can't be read back from it. After 5 wrong PINs in 5 minutes, every PIN is blocked for 5 minutes, and Home Assistant shows a notification. Each lockout after that doubles (10 minutes, 20, 40 and so on, up to a day) until someone enters a right PIN. Lockouts survive reloads and restarts. These users are separate from the controller's own keypad users.

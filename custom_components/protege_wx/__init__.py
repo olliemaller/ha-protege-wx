@@ -370,9 +370,10 @@ def _register_devices(
 ) -> None:
     """Create the controller device and one child device per area, door and input."""
     registry = dr.async_get(hass)
-    controller = registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **controller_device(coordinator)
-    )
+    info = controller_device(coordinator)
+    # Home Assistant 2026.12 made DeviceInfo a dataclass; unpacking it is deprecated.
+    fields = getattr(info, "as_dict", lambda: info)()
+    controller = registry.async_get_or_create(config_entry_id=entry.entry_id, **fields)
     if _SUPPORTS_VIA_DEVICE_ID:
         parent: dict[str, Any] = {"via_device_id": controller.id}
     else:  # pragma: no cover - Home Assistant before 2026.10

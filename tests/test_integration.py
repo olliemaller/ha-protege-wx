@@ -1,6 +1,8 @@
 """Home Assistant tests: flows, setup, entities, controls, events, unload."""
 from __future__ import annotations
 
+import ssl
+
 import pytest
 from aiohttp.test_utils import TestServer
 from aioprotegewx import client as client_module
@@ -9,7 +11,9 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
+    CONF_SSL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import Context, HomeAssistant
@@ -131,31 +135,111 @@ async def test_user_flow_errors(hass: HomeAssistant, controller) -> None:
     assert controller.sessions == {}  # every attempt cleaned up
 
 
-async def test_user_flow_https_points_elsewhere(hass: HomeAssistant, controller) -> None:
-    """An HTTPS address gets a clear answer, not a puzzling "can't connect"."""
+def _self_signed_context(tmp_path) -> ssl.SSLContext:
+    """A server TLS context with a fresh self-signed certificate, as controllers ship."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "protege-wx")])
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    (tmp_path / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / "key.pem").write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(tmp_path / "cert.pem", tmp_path / "key.pem")
+    return context
+
+
+async def test_https_with_self_signed_certificate(
+    hass: HomeAssistant, socket_enabled, tmp_path
+) -> None:
+    """An https:// address works with the controller's self-signed certificate,
+    and checking the certificate is opt-in."""
+    fake = FakeController()
+    server = TestServer(fake.app, host="127.0.0.1")
+    await server.start_server(ssl=_self_signed_context(tmp_path))
+    host = f"127.0.0.1:{server.port}"
+    try:
+        login = {CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"}
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: f"https://{host}", **login}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_HOST] == host
+        assert result["data"][CONF_SSL] is True
+        assert result["options"] == {CONF_VERIFY_SSL: False}
+        entry = result["result"]
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        assert entry.runtime_data.coordinator.client.url == f"https://{host}"
+        devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        assert f"https://{host}" in {d.configuration_url for d in devices}
+        assert await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+        assert fake.sessions == {}
+
+        # Verify the SSL certificate on: the self-signed certificate is refused.
+        # The server side reports the aborted handshake; that's expected here.
+        handler = hass.loop.get_exception_handler()
+
+        def ignore_handshake(loop, context) -> None:
+            if not isinstance(context.get("exception"), (ConnectionResetError, ssl.SSLError)):
+                handler(loop, context)
+
+        hass.loop.set_exception_handler(ignore_handshake)  # until the test ends
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: f"https://{host}", CONF_VERIFY_SSL: True, **login}
+        )
+        assert result["errors"] == {"base": "cannot_connect"}
+        assert fake.sessions == {}
+    finally:
+        await server.close()
+
+
+async def test_port_443_without_https_gets_a_hint(hass: HomeAssistant, controller) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    # https:// is refused before anything is sent to the controller.
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_HOST: f"https://{controller.host}", CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"},
-    )
-    assert result["errors"] == {"base": "https_not_supported"}
-    assert "caboose014" in result["description_placeholders"]["https_integration_url"]
-    assert controller.sessions == {}
-    # Port 443 that doesn't answer as a plain-HTTP web interface: same hint.
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {CONF_HOST: "127.0.0.1:443", CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"},
     )
-    assert result["errors"] == {"base": "https_not_supported"}
-    # The plain address still works.
+    assert result["errors"] == {"base": "use_https"}
+    # The plain HTTP address still works, and the entry stays plain HTTP.
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {CONF_HOST: controller.host, CONF_USERNAME: "Home Assistant", CONF_PASSWORD: "secret"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SSL] is False
+    assert result["options"] == {CONF_VERIFY_SSL: False}
+    await hass.async_block_till_done()
 
 
 async def test_reconfigure_and_wrong_controller(hass: HomeAssistant, controller) -> None:
@@ -168,6 +252,8 @@ async def test_reconfigure_and_wrong_controller(hass: HomeAssistant, controller)
     )
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
+    assert entry.data[CONF_SSL] is False
+    assert entry.options[CONF_VERIFY_SSL] is False
 
     other = _entry(controller)
     other.add_to_hass(hass)
@@ -508,6 +594,7 @@ async def test_options_flow_users_and_settings(hass: HomeAssistant, controller) 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.options["users"][0]["name"] == "Alex"  # kept
+    assert entry.options[CONF_VERIFY_SSL] is False
     assert hass.states.get(ALARM).attributes["code_arm_required"] is False
 
     result = await menu("inputs")

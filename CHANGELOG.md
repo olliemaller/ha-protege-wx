@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: Home Assistant 2026.12 warned that the integration unpacks a `DeviceInfo`, which stops working in 2027.12. It now uses `as_dict()` where it exists.
+- New: HTTPS. Start the address with `https://` for a controller whose web interface is HTTPS-only (firmware 4.00.1676 or later can be set that way). A new **Verify the SSL certificate** setting, in setup, Reconfigure and the options, is off by default because controllers ship with a self-signed certificate. Plain HTTP and existing entries work as before. Port 443 without `https://` now gets a hint instead of "HTTPS isn't supported". Uses aioprotegewx 0.1.6. HTTPS has only been tested against a simulated controller.
+
 ## 0.10.0
 
 - **Needs Home Assistant 2025.7.2 or newer** (was 2025.6.0). Uses aioprotegewx 0.1.5, which needs aiohttp 3.12.14 and cryptography 44.0.1 or later; Home Assistant 2025.7.1 and older pin older versions, so the integration couldn't install there. With 0.1.5 the integration logs in again after a reply it can't decrypt (for example after the controller restarts), and after two refused new sessions in a row it waits an hour and tries once more before asking for the password again.

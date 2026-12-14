@@ -2,12 +2,12 @@
 
 ## Requirements
 
-- An ICT Protege WX with its **web interface** turned on over **plain HTTP**. Port 7377 is the usual default.
+- An ICT Protege WX with its **web interface** turned on over **plain HTTP** (port 7377 is the usual default) or **HTTPS**.
 - Home Assistant **2025.7.2** or newer. The integration's own icon shows from **2026.3**.
 - A controller **operator** for Home Assistant (see [Setup](Setup.md)).
 
 > [!NOTE]
-> **HTTPS, or the Automation and Control licence?** Use [ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) by caboose014 instead. This integration only speaks HTTP. Set up one integration per controller, not both.
+> **Automation and Control licence?** Use [ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) by caboose014 instead. Set up one integration per controller, not both.
 
 Both web protocol versions are supported and **detected automatically**:
 
@@ -20,8 +20,8 @@ You don't need to pick one: the integration tries both. Tested on one real contr
 
 ## Supported models
 
-- **ICT Protege WX** controllers (the all-in-one WX board) with the built-in web interface turned on over plain HTTP. Tested on web interface 2.3.628 with WX firmware 4.00.
-- Not supported: **Protege GX** (a different system with its own server software), and WX controllers whose web interface only answers over HTTPS (firmware 4.00.1676 or later can be set that way). For those, see the note above.
+- **ICT Protege WX** controllers (the all-in-one WX board) with the built-in web interface turned on over plain HTTP or HTTPS. Tested on web interface 2.3.628 with WX firmware 4.00 over HTTP. HTTPS (firmware 4.00.1676 or later can be set to HTTPS only) has only been tested against a simulated controller.
+- Not supported: **Protege GX** (a different system with its own server software).
 
 ## Marketplace (Home Assistant 2026.11 and later)
 

@@ -32,7 +32,13 @@ from aioprotegewx import (
     ProtegeError,
     normalise_host,
 )
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_SSL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.device_registry import format_mac
@@ -96,19 +102,25 @@ USER_SCHEMA = vol.Schema(
         vol.Required(CONF_HOST): str,
         vol.Required(CONF_USERNAME): str,
         vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
+        vol.Optional(CONF_VERIFY_SSL, default=False): selector.BooleanSelector(),
     }
 )
 MIN_CODE_LENGTH = 4
 
 
 async def validate_login(
-    hass: HomeAssistant, host: str, username: str, password: str
+    hass: HomeAssistant, host: str, username: str, password: str, verify_ssl: bool = False
 ) -> dict[str, Any]:
-    """Log in once, read the serial number, log out. Returns entry data extras."""
+    """Log in once, read the serial number, log out. Returns entry data extras.
+
+    ``host`` may start with https:// for an HTTPS web interface.
+    """
     from . import create_session  # local import keeps the flow importable alone
 
     session = create_session(hass)
-    client = ProtegeClient(session, host, username, password, protocol=PROTOCOL_AUTO)
+    client = ProtegeClient(
+        session, host, username, password, protocol=PROTOCOL_AUTO, verify_ssl=verify_ssl
+    )
     try:
         await client.login()
         try:
@@ -186,28 +198,20 @@ async def check_permissions(client: ProtegeClient, health: dict[str, str]) -> li
     return missing
 
 
-# Another integration covers HTTPS and the licensed Automation and Control service.
-HTTPS_INTEGRATION_URL = "https://github.com/caboose014/ICT-Protege-Home-Assistant"
+def _is_https(raw_host: str) -> bool:
+    return raw_host.strip().lower().startswith("https://")
 
 
-def wants_https(raw_host: str) -> bool:
-    """True when the address is clearly the HTTPS web interface, which this doesn't speak."""
-    raw = raw_host.strip().lower()
-    if raw.startswith("https://"):
-        return True
-    return normalise_host(raw).rsplit(":", 1)[-1] == "443"
-
-
-def _https_error(placeholders: dict[str, str]) -> dict[str, str]:
-    placeholders["https_integration_url"] = HTTPS_INTEGRATION_URL
-    return {"base": "https_not_supported"}
+def _missing_https(raw_host: str) -> bool:
+    """Port 443 without https:// in front: almost certainly an HTTPS web interface."""
+    return not _is_https(raw_host) and normalise_host(raw_host).rsplit(":", 1)[-1] == "443"
 
 
 def _errors_for(
     err: Exception, placeholders: dict[str, str], raw_host: str = ""
 ) -> dict[str, str]:
-    if isinstance(err, ProtegeConnectionError) and wants_https(raw_host):
-        return _https_error(placeholders)
+    if isinstance(err, ProtegeConnectionError) and _missing_https(raw_host):
+        return {"base": "use_https"}
     if isinstance(err, ProtegeAuthError):
         if err.lockout_seconds:
             placeholders["seconds"] = str(err.lockout_seconds)
@@ -275,11 +279,14 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             host = normalise_host(user_input[CONF_HOST])
             self._async_abort_entries_match({CONF_HOST: host})
+            self._verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, False))
             try:
-                if user_input[CONF_HOST].strip().lower().startswith("https://"):
-                    raise ProtegeConnectionError("HTTPS isn't supported")
                 extra = await validate_login(
-                    self.hass, host, user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
+                    self.hass,
+                    user_input[CONF_HOST],
+                    user_input[CONF_USERNAME],
+                    user_input[CONF_PASSWORD],
+                    self._verify_ssl,
                 )
             except Exception as err:  # noqa: BLE001 - mapped to form errors
                 errors = _errors_for(err, placeholders, user_input[CONF_HOST])
@@ -288,9 +295,12 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
                     await self.async_set_unique_id(
                         extra[CONF_SERIAL], raise_on_progress=False
                     )
-                    self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+                    self._abort_if_unique_id_configured(
+                        updates={CONF_HOST: host, CONF_SSL: _is_https(user_input[CONF_HOST])}
+                    )
                 self._pending = {
                     CONF_HOST: host,
+                    CONF_SSL: _is_https(user_input[CONF_HOST]),
                     CONF_USERNAME: user_input[CONF_USERNAME].strip(),
                     CONF_PASSWORD: user_input[CONF_PASSWORD],
                     CONF_PROTOCOL: extra[CONF_PROTOCOL],
@@ -310,10 +320,13 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
 
     _pending: dict[str, Any]
     _missing: list[str]
+    _verify_ssl = False
 
     def _create(self) -> ConfigFlowResult:
         return self.async_create_entry(
-            title=f"Protege WX ({self._pending[CONF_HOST]})", data=self._pending
+            title=f"Protege WX ({self._pending[CONF_HOST]})",
+            data=self._pending,
+            options={CONF_VERIFY_SSL: self._verify_ssl},
         )
 
     async def async_step_permissions(
@@ -330,12 +343,15 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_recheck(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        from . import controller_address
+
         try:
             extra = await validate_login(
                 self.hass,
-                self._pending[CONF_HOST],
+                controller_address(self._pending),
                 self._pending[CONF_USERNAME],
                 self._pending[CONF_PASSWORD],
+                self._verify_ssl,
             )
         except Exception as err:  # noqa: BLE001 - show the warning again
             _LOGGER.debug("Permission re-check failed: %s", err)
@@ -360,12 +376,15 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {"host": entry.data[CONF_HOST]}
         if user_input is not None:
+            from . import controller_address
+
             try:
                 extra = await validate_login(
                     self.hass,
-                    entry.data[CONF_HOST],
+                    controller_address(entry.data),
                     user_input[CONF_USERNAME],
                     user_input[CONF_PASSWORD],
+                    entry.options.get(CONF_VERIFY_SSL, False),
                 )
             except Exception as err:  # noqa: BLE001
                 errors = _errors_for(err, placeholders)
@@ -401,11 +420,14 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
         placeholders: dict[str, str] = {}
         if user_input is not None:
             host = normalise_host(user_input[CONF_HOST])
+            verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, False))
             try:
-                if user_input[CONF_HOST].strip().lower().startswith("https://"):
-                    raise ProtegeConnectionError("HTTPS isn't supported")
                 extra = await validate_login(
-                    self.hass, host, user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
+                    self.hass,
+                    user_input[CONF_HOST],
+                    user_input[CONF_USERNAME],
+                    user_input[CONF_PASSWORD],
+                    verify_ssl,
                 )
             except Exception as err:  # noqa: BLE001
                 errors = _errors_for(err, placeholders, user_input[CONF_HOST])
@@ -416,14 +438,19 @@ class ProtegeConfigFlow(ConfigFlow, domain=DOMAIN):
                     entry,
                     data_updates={
                         CONF_HOST: host,
+                        CONF_SSL: _is_https(user_input[CONF_HOST]),
                         CONF_USERNAME: user_input[CONF_USERNAME].strip(),
                         CONF_PASSWORD: user_input[CONF_PASSWORD],
                         CONF_PROTOCOL: extra[CONF_PROTOCOL],
                     },
+                    options={**entry.options, CONF_VERIFY_SSL: verify_ssl},
                 )
+        from . import controller_address
+
         suggested = {
-            CONF_HOST: entry.data[CONF_HOST],
+            CONF_HOST: controller_address(entry.data),
             CONF_USERNAME: entry.data[CONF_USERNAME],
+            CONF_VERIFY_SSL: entry.options.get(CONF_VERIFY_SSL, False),
         }
         return self.async_show_form(
             step_id="reconfigure",
@@ -492,6 +519,7 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                         int(user_input.get(OPT_IDLE_SCAN_INTERVAL, DEFAULT_IDLE_SCAN_INTERVAL)),
                     ),
                     OPT_SHOW_ARMING: bool(user_input.get(OPT_SHOW_ARMING, False)),
+                    CONF_VERIFY_SSL: bool(user_input.get(CONF_VERIFY_SSL, False)),
                     OPT_NOTIFY_FAILED_ARM: bool(user_input.get(OPT_NOTIFY_FAILED_ARM, True)),
                     OPT_CODE_ARM_REQUIRED: bool(user_input.get(OPT_CODE_ARM_REQUIRED, True)),
                     OPT_CODE_UNLOCK_REQUIRED: bool(user_input.get(OPT_CODE_UNLOCK_REQUIRED, False)),
@@ -583,6 +611,9 @@ class ProtegeOptionsFlow(_BaseOptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
+                vol.Optional(
+                    CONF_VERIFY_SSL, default=options.get(CONF_VERIFY_SSL, False)
+                ): selector.BooleanSelector(),
             }
         )
         return self.async_show_form(step_id="settings", data_schema=schema)

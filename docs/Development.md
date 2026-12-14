@@ -37,6 +37,6 @@ You can still publish a release by hand on GitHub. The workflow then checks the 
 ## Credits
 
 - Protocol work builds on [protege-wx-cli](https://github.com/mitchell-johnson/protege-wx-cli) by Mitchell Johnson (MIT), extended for web interface 2.3.x.
-- [ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) by caboose014 inspired this integration, and credits it in return. It connects over HTTPS (firmware 4.00.1676 or later) or through the licensed Automation and Control service, so it's the one to use for those panels. The two projects share no code.
+- [ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) by caboose014 inspired this integration, and credits it in return. It works with the licensed Automation and Control service, so it's the one to use for licensed panels. The two projects share no code.
 
 See [CONTRIBUTING](../CONTRIBUTING.md) before opening a pull request.

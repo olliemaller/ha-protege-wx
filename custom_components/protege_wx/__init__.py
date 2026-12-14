@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -25,7 +26,9 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
+    CONF_SSL,
     CONF_USERNAME,
+    CONF_VERIFY_SSL,
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
@@ -254,11 +257,15 @@ def create_session(hass: HomeAssistant) -> aiohttp.ClientSession:
 
     The controller's session cookie must not leak into Home Assistant's shared
     session, and it is set on a bare IP address, which needs an ``unsafe``
-    cookie jar. The controller only speaks plain HTTP on the LAN. Home
-    Assistant detaches the session on unload or shutdown, so it isn't closed
-    here.
+    cookie jar. Home Assistant detaches the session on unload or shutdown, so
+    it isn't closed here.
     """
     return async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar(unsafe=True))
+
+
+def controller_address(data: Mapping[str, Any]) -> str:
+    """The address to give aioprotegewx: https:// in front for an HTTPS web interface."""
+    return f"https://{data[CONF_HOST]}" if data.get(CONF_SSL) else data[CONF_HOST]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> bool:
@@ -275,11 +282,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> b
     session = create_session(hass)
     client = ProtegeClient(
         session,
-        entry.data[CONF_HOST],
+        controller_address(entry.data),
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
         protocol=entry.data.get(CONF_PROTOCOL, PROTOCOL_AUTO),
         guard=guard,
+        verify_ssl=entry.options.get(CONF_VERIFY_SSL, False),
     )
 
     async def _close(_event: Event | None = None) -> None:
@@ -362,9 +370,10 @@ def _register_devices(
 ) -> None:
     """Create the controller device and one child device per area, door and input."""
     registry = dr.async_get(hass)
-    controller = registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **controller_device(coordinator)
-    )
+    info = controller_device(coordinator)
+    # Home Assistant 2026.12 made DeviceInfo a dataclass; unpacking it is deprecated.
+    fields = getattr(info, "as_dict", lambda: info)()
+    controller = registry.async_get_or_create(config_entry_id=entry.entry_id, **fields)
     if _SUPPORTS_VIA_DEVICE_ID:
         parent: dict[str, Any] = {"via_device_id": controller.id}
     else:  # pragma: no cover - Home Assistant before 2026.10

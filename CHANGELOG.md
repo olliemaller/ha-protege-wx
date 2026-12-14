@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
+
+Released 14 December 2026. Needs aioprotegewx 0.1.6.
 
 - Fixed: Home Assistant 2026.12 warned that the integration unpacks a `DeviceInfo`, which stops working in 2027.12. It now uses `as_dict()` where it exists.
 - New: HTTPS. Start the address with `https://` for a controller whose web interface is HTTPS-only (firmware 4.00.1676 or later can be set that way). A new **Verify the SSL certificate** setting, in setup, Reconfigure and the options, is off by default because controllers ship with a self-signed certificate. Plain HTTP and existing entries work as before. Port 443 without `https://` now gets a hint instead of "HTTPS isn't supported". Uses aioprotegewx 0.1.6. HTTPS has only been tested against a simulated controller.

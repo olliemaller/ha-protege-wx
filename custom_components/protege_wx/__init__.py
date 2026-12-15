@@ -29,6 +29,7 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
@@ -52,6 +53,7 @@ from homeassistant.helpers.service import (
 from homeassistant.helpers.typing import ConfigType
 
 from .alarmo import AlarmoSync
+from .alarmo_sensors import async_sync_alarmo_sensors
 from .arm_when_ready import MODES as WAIT_MODES
 from .arm_when_ready import ArmWhenReady
 from .card import async_register_card
@@ -376,6 +378,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> b
         entry.runtime_data.alarmo = sync
         sync.async_start()
         entry.async_on_unload(sync.async_stop)
+    # Adds Alarmo's zones, or takes away the ones added before. Alarmo may load
+    # after this integration, so wait for Home Assistant to finish starting.
+    if hass.is_running:
+        entry.async_create_task(hass, async_sync_alarmo_sensors(hass, entry), "protege_wx alarmo sensors")
+    else:
+        entry.async_on_unload(
+            hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STARTED,
+                lambda _: entry.async_create_task(
+                    hass, async_sync_alarmo_sensors(hass, entry), "protege_wx alarmo sensors"
+                ),
+            )
+        )
     return True
 
 
@@ -480,6 +495,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> 
         data.pop(key)
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.people").async_remove()
     await async_hand_over_visitors(hass, entry)
+    await async_sync_alarmo_sensors(hass, entry, wanted_on=False)  # take our zones out of Alarmo
     from homeassistant.helpers import issue_registry as ir
 
     from .const import ISSUE_EMERGENCY

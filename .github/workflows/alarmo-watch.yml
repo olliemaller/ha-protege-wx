@@ -1,0 +1,59 @@
+name: Alarmo watch
+
+# "Alarmo handles everything" uses Alarmo's own internal methods to add sensors.
+# Once a day this checks Alarmo's newest release still has them, and opens an
+# issue (once per Alarmo version) if not. It never changes code by itself.
+
+on:
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write  # opens an issue when Alarmo changed
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Check the newest Alarmo release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/nielsfaber/alarmo/releases/latest -q .tag_name)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/alarmo"
+          gh api "repos/nielsfaber/alarmo/tarball/$tag" > "$RUNNER_TEMP/alarmo.tgz"
+          tar -xzf "$RUNNER_TEMP/alarmo.tgz" -C "$RUNNER_TEMP/alarmo"
+          set +e
+          python3 -I scripts/check_alarmo.py "$RUNNER_TEMP"/alarmo/*/custom_components/alarmo > "$RUNNER_TEMP/result.txt"
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/result.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "failed=$([ $status -ne 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Open an issue
+        if: steps.check.outputs.failed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          title="Alarmo $TAG changed what \"Alarmo handles everything\" uses"
+          if gh issue list --state all --search "in:title \"$title\"" --json number -q '.[0].number' | grep -q .; then
+            echo "Issue already open for $TAG"; exit 0
+          fi
+          {
+            echo "The daily Alarmo watch found that Alarmo $TAG no longer has:"
+            echo
+            sed 's/^/- /' "$RUNNER_TEMP/result.txt"
+            echo
+            echo "Arming, disarming and triggering still work. Adding zones to Alarmo's sensor list may not, and the integration shows a repair if so. Update \`alarmo_sensors.py\` and \`scripts/check_alarmo.py\`."
+          } > "$RUNNER_TEMP/body.md"
+          gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          exit 1

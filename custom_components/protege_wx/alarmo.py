@@ -42,6 +42,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import (
+    ALARMO_HANDLES,
     OPT_ALARMO_AREA,
     OPT_ALARMO_CODE,
     OPT_ALARMO_DIRECTION,
@@ -93,7 +94,10 @@ class AlarmoSync:
         self.alarmo_entity: str = entry.options[OPT_ALARMO_ENTITY]
         self.area_id = int(entry.options[OPT_ALARMO_AREA])
         self.code: str | None = entry.options.get(OPT_ALARMO_CODE) or None
-        self.two_way = entry.options.get(OPT_ALARMO_DIRECTION, "both") == "both"
+        direction = entry.options.get(OPT_ALARMO_DIRECTION, "both")
+        # "Alarmo handles everything" is two-way, and passes the controller's alarms on.
+        self.handles = direction == ALARMO_HANDLES
+        self.two_way = direction in ("both", ALARMO_HANDLES)
         # What the sync last told the Protege area, matched once.
         self._sent_protege: tuple[str, float] | None = None
         # Contexts of the sync's own calls to Alarmo.
@@ -156,6 +160,15 @@ class AlarmoSync:
         old: State | None = event.data.get("old_state")
         new: State | None = event.data.get("new_state")
         new_target = _target(new)
+        if (
+            self.handles
+            and entity_id == area.entity_id
+            and new is not None
+            and new.state == AlarmControlPanelState.TRIGGERED
+            and (old is None or old.state != AlarmControlPanelState.TRIGGERED)
+        ):
+            self.entry.async_create_task(self.hass, self._trigger_alarmo(), "protege_wx alarmo trigger")
+            return
         if new is None or new_target is None:
             return
         if old is None or old.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -212,6 +225,22 @@ class AlarmoSync:
                 )
         except HomeAssistantError as err:
             _LOGGER.warning("Alarmo sync: couldn't set %s to %s: %s", self.alarmo_entity, target, err)
+
+    async def _trigger_alarmo(self) -> None:
+        """The controller is in alarm: let Alarmo run its own alarm actions too."""
+        state = self.hass.states.get(self.alarmo_entity)
+        if state is None or state.state == AlarmControlPanelState.TRIGGERED:
+            return
+        context = Context()
+        self._contexts.append(context.id)
+        try:
+            await self.hass.services.async_call(
+                "alarm_control_panel", "alarm_trigger",
+                {ATTR_ENTITY_ID: self.alarmo_entity, **({"code": self.code} if self.code else {})},
+                blocking=True, context=context,
+            )
+        except HomeAssistantError as err:
+            _LOGGER.warning("Alarmo sync: couldn't trigger %s: %s", self.alarmo_entity, err)
 
     async def _to_protege(self, target: str) -> None:
         area = self._area

@@ -178,7 +178,7 @@
       },
       "alarmo": {
         "title": "Alarmo sync",
-        "description": "Keep an Alarmo alarm in step with a Protege area. The controller has the final say: if it refuses to arm (a zone is open), Alarmo is disarmed again, and after a restart Alarmo is set to match the controller.\n\n**Both ways** lets anyone who can arm or disarm Alarmo do the same to the real alarm, using Alarmo's codes rather than the PINs set up here. Make sure Alarmo asks for a code to disarm, or choose **Protege to Alarmo only**.\n\nLeave the alarm empty to turn the sync off. Alarmo code saved: {code_set}.",
+        "description": "Keep an Alarmo alarm in step with a Protege area. The controller has the final say: if it refuses to arm (a zone is open), Alarmo is disarmed again, and after a restart Alarmo is set to match the controller.\n\n**Both ways** lets anyone who can arm or disarm Alarmo do the same to the real alarm, using Alarmo's codes rather than the PINs set up here. Make sure Alarmo asks for a code to disarm, or choose **Protege to Alarmo only**.\n\n**Alarmo handles everything** is both ways, and also puts this area's zones in Alarmo's sensor list (switched off, so Alarmo never raises an alarm of its own) and triggers Alarmo whenever the controller goes into alarm, so Alarmo's notifications and actions run. The controller still detects and sounds its siren. Switching away from it removes only the zones it added.\n\nLeave the alarm empty to turn the sync off. Alarmo code saved: {code_set}.",
         "data": {
           "alarmo_entity": "Alarmo alarm",
           "alarmo_area": "Protege area",
@@ -233,7 +233,8 @@
     "alarmo_direction": {
       "options": {
         "both": "Both ways",
-        "to_alarmo": "Protege to Alarmo only"
+        "to_alarmo": "Protege to Alarmo only",
+        "alarmo": "Alarmo handles everything"
       }
     },
     "wait_mode": {
@@ -799,6 +800,10 @@
     "visitor_relock_failed": {
       "title": "{door} may still be unlocked",
       "description": "Home Assistant tried {attempts} times to lock {door} at the end of a visitor unlock and couldn't. It keeps trying every 30 seconds, and this message goes away once the door locks. Until then, check the door, and lock it at the door or from the keypad if you can. If the controller is unreachable, see the controller unreachable advice in the integration's Troubleshooting guide."
+    },
+    "alarmo_unsupported": {
+      "title": "Alarmo's sensor list couldn't be updated",
+      "description": "The Protege WX integration is set so that Alarmo handles everything, but it couldn't add the controller's zones to Alarmo's sensor list. Alarmo may not be loaded, the alarm picked in the options may not be an Alarmo alarm, or an Alarmo update may have changed how sensors are saved.\n\nArming, disarming and passing alarms on to Alarmo still work. Check that Alarmo is installed and loaded, then reload the Protege WX integration. If it keeps happening after an Alarmo update, report it on the integration's issue tracker."
     }
   },
   "triggers": {

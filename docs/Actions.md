@@ -8,7 +8,7 @@
 | `protege_wx.visitor_unlock` | lock | `minutes`: 1 to 240 (default from the options, 15). `code`: as above | Hold unlocked for `minutes`, then Home Assistant locks it |
 | `protege_wx.bypass` | zone sensor | `mode` (required): `none`, `temporary` (until disarmed) or `permanent`. `code`: a PIN | With PINs set up, bypassing a zone in an armed area needs a `code` from a user who can disarm |
 | `protege_wx.pulse_output` | output switch | `seconds` (required): 1 to 65535. `code`: a PIN, for an output that needs one | On for `seconds`, timed by the controller |
-| `protege_wx.disarm_all` | alarm panel | `code`: a PIN that can disarm | Disarm the area and its 24-hour part (24-hour zones such as tamper or fire) |
+| `protege_wx.disarm_all` | alarm panel | `code`: a PIN that can disarm | Disarm the area and its 24-hour part (24-hour zones such as tamper or fire). Those zones then stop alarming until the 24-hour part is armed again |
 | `protege_wx.set_24_hour` | alarm panel | `armed` (required): true or false. `code`: a PIN that can arm or disarm | Arm or disarm only the area's 24-hour part, leaving the rest as it is |
 | `protege_wx.door_lockdown` | lock | `mode` (required): `entry`, `exit`, `both`, `full` or `clear`. `code`: needed only for `clear`, when unlocking needs one | Put one door in the controller's own lockdown, or clear it. See [Door lockdown](#door-lockdown) |
 | `protege_wx.reset_door_duress` | lock | `code`: as for unlocking | Reset a duress alarm raised at the door |
@@ -36,7 +36,7 @@ So `mode: home` is refused by `protege_wx.arm`, and `mode: stay` is refused by `
 
 ### Door lockdown
 
-`protege_wx.door_lockdown` sends the controller's own lockdown command to one door, so the lockdown shows on the keypads and in the controller's event log, and a schedule can't unlock the door until it's cleared.
+`protege_wx.door_lockdown` sends the controller's own lockdown command to one door, so the lockdown shows on the keypads and in the controller's event log, and, per ICT's manual, a schedule doesn't unlock the door until it's cleared.
 
 - `entry`: only entry with access is allowed. `exit`: only exit with access. `both`: entry and exit with access. `full`: no one passes. `clear`: end the lockdown.
 - Putting a door in lockdown never needs a PIN and ends any visitor unlock on it. Clearing it needs the unlock PIN when "Require a PIN to unlock doors" is on.

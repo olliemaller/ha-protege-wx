@@ -721,7 +721,7 @@
     },
     "disarm_all": {
       "name": "Disarm all",
-      "description": "Disarm an area and its 24-hour part (24-hour zones such as tamper or fire).",
+      "description": "Disarm an area and its 24-hour part (24-hour zones such as tamper or fire). Those zones stop alarming until the 24-hour part is armed again.",
       "fields": {
         "code": {
           "name": "PIN",
@@ -731,7 +731,7 @@
     },
     "set_24_hour": {
       "name": "Arm or disarm 24-hour",
-      "description": "Arm or disarm only an area's 24-hour part, leaving the rest as it is.",
+      "description": "Arm or disarm only an area's 24-hour part (tamper, fire and other 24-hour zones), leaving the rest as it is. Disarmed, those zones don't alarm.",
       "fields": {
         "armed": {
           "name": "Armed",

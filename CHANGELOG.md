@@ -5,7 +5,7 @@
 Needs aioprotegewx 0.1.7.
 
 - New: `protege_wx.disarm_all` disarms an area and its 24-hour part, and `protege_wx.set_24_hour` arms or disarms only the 24-hour part. Both check PINs like the alarm panel does.
-- New: `protege_wx.door_lockdown` puts one door in the controller's own lockdown (entry only, exit only, both with access, or full) or clears it, and `protege_wx.reset_door_duress` resets a door duress alarm. Lockdown needs no PIN; clearing it and resetting duress need the unlock PIN when that's on. Tested against a simulated controller only.
+- New: `protege_wx.door_lockdown` puts one door in the controller's own lockdown (entry only, exit only, both with access, or full) or clears it, and `protege_wx.reset_door_duress` resets a door duress alarm. A `full` lockdown is for admins only (automations and scripts can run it). Lockdown needs no PIN; clearing it and resetting duress need the unlock PIN when that's on. Tested against a simulated controller only.
 
 ## 0.11.0
 

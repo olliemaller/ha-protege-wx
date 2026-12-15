@@ -39,6 +39,7 @@ So `mode: home` is refused by `protege_wx.arm`, and `mode: stay` is refused by `
 `protege_wx.door_lockdown` sends the controller's own lockdown command to one door, so the lockdown shows on the keypads and in the controller's event log, and, per ICT's manual, a schedule doesn't unlock the door until it's cleared.
 
 - `entry`: only entry with access is allowed. `exit`: only exit with access. `both`: entry and exit with access. `full`: no one passes. `clear`: end the lockdown.
+- `full` is for admins only, like `protege_wx.lockdown`, since no one can pass the door; automations and scripts can run it. The other modes are open to every user.
 - Putting a door in lockdown never needs a PIN and ends any visitor unlock on it. Clearing it needs the unlock PIN when "Require a PIN to unlock doors" is on.
 - The commands come from ICT's web API manual and have been tested against a simulated controller only.
 

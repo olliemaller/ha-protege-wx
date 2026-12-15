@@ -254,3 +254,27 @@ async def test_door_lockdown_modes_and_duress_reset(hass: HomeAssistant, control
         )
     assert _commands(controller, "GXT_DOORS_TBL")[-6:] == ["9", "3", "4", "5", "6", "11"]
     assert _state(hass, "lock.gate") == "locked"
+
+
+async def test_full_door_lockdown_is_for_admins_only(
+    hass: HomeAssistant, controller, hass_admin_user
+) -> None:
+    await _setup(hass, _entry(controller))
+    user = await hass.auth.async_create_user("Guest", group_ids=["system-users"])
+    assert not user.is_admin
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN, "door_lockdown", {"entity_id": "lock.gate", "mode": "full"},
+            blocking=True, context=Context(user_id=hass_read_only_user.id),
+        )
+    assert not [c for c in controller.state.commands if "GXT_DOORS_TBL" in c]
+    # Other modes stay open to every user; admins can run a full lockdown.
+    await hass.services.async_call(
+        DOMAIN, "door_lockdown", {"entity_id": "lock.gate", "mode": "both"},
+        blocking=True, context=Context(user_id=user.id),
+    )
+    await hass.services.async_call(
+        DOMAIN, "door_lockdown", {"entity_id": "lock.gate", "mode": "full"},
+        blocking=True, context=Context(user_id=hass_admin_user.id),
+    )
+    assert _commands(controller, "GXT_DOORS_TBL") == ["5", "9"]

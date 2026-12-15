@@ -749,7 +749,7 @@
       "fields": {
         "mode": {
           "name": "Mode",
-          "description": "Who can still pass: entry or exit only with access, both with access, full (no one), or clear to end the lockdown."
+          "description": "Who can still pass: entry or exit only with access, both with access, full (no one, admins only), or clear to end the lockdown."
         },
         "code": {
           "name": "PIN",

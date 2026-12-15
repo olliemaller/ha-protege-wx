@@ -46,7 +46,8 @@ async def test_actions_exist_without_a_loaded_entry(hass: HomeAssistant, control
     entry = _entry(controller)
     await _setup(hass, entry)
     for action in ("arm", "arm_when_ready", "set_user_enabled", "unlock_door",
-                   "visitor_unlock", "bypass", "pulse_output"):
+                   "visitor_unlock", "bypass", "pulse_output", "disarm_all",
+                   "set_24_hour", "door_lockdown", "reset_door_duress"):
         assert hass.services.has_service(DOMAIN, action)
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

@@ -144,6 +144,18 @@
     },
     "lockdown": {
       "service": "mdi:lock-alert"
+    },
+    "disarm_all": {
+      "service": "mdi:shield-off"
+    },
+    "set_24_hour": {
+      "service": "mdi:hours-24"
+    },
+    "door_lockdown": {
+      "service": "mdi:door-closed-lock"
+    },
+    "reset_door_duress": {
+      "service": "mdi:alarm-light-off"
     }
   },
   "triggers": {

@@ -198,3 +198,59 @@ async def test_output_pin_needs_users(hass: HomeAssistant, controller) -> None:
         "switch", "turn_on", {"entity_id": "switch.garage_door_open_close"}, blocking=True
     )
     assert _state(hass, "switch.garage_door_open_close") == "on"
+
+
+# ── 24-hour, disarm all, door lockdown modes, duress reset ─────────────────
+
+
+def _commands(controller, table: str) -> list[str]:
+    return [c.split("Command=")[1].split("&")[0] for c in controller.state.commands if table in c]
+
+
+async def test_disarm_all_and_24_hour_need_the_right_pin(hass: HomeAssistant, controller) -> None:
+    users = [make_user("Alex", "1234"), make_user("Cleaner", "5555", can_arm=True, can_disarm=False)]
+    await _setup(hass, _entry(controller, users=users))
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "disarm_all", {"entity_id": ALARM, "code": "5555"}, blocking=True
+        )
+    await hass.services.async_call(
+        DOMAIN, "set_24_hour", {"entity_id": ALARM, "armed": True, "code": "5555"}, blocking=True
+    )
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "set_24_hour", {"entity_id": ALARM, "armed": False, "code": "5555"}, blocking=True
+        )
+    await hass.services.async_call(
+        DOMAIN, "set_24_hour", {"entity_id": ALARM, "armed": False, "code": "1234"}, blocking=True
+    )
+    await hass.services.async_call(
+        DOMAIN, "disarm_all", {"entity_id": ALARM, "code": "1234"}, blocking=True
+    )
+    assert _commands(controller, "GXT_AREAS_TBL") == ["11", "1", "2"]
+    assert _state(hass, ALARM) == "disarmed"
+
+
+async def test_door_lockdown_modes_and_duress_reset(hass: HomeAssistant, controller) -> None:
+    users = [make_user("Alex", "1234")]
+    entry = _entry(controller, users=users, code_unlock_required=True)
+    await _setup(hass, entry)
+    await hass.services.async_call(
+        DOMAIN, "visitor_unlock", {"entity_id": "lock.gate", "minutes": 5, "code": "1234"}, blocking=True
+    )
+    # Lockdown makes a door safer: no PIN needed, and it ends a visitor unlock.
+    await hass.services.async_call(DOMAIN, "door_lockdown", {"entity_id": "lock.gate", "mode": "full"}, blocking=True)
+    assert _state(hass, "lock.gate") == "locked"
+    assert hass.states.get("lock.gate").attributes["controller_state"] == "lockdown_denied"
+    assert not entry.runtime_data.visitors.until.get(1)
+    for mode in ("entry", "exit", "both"):
+        await hass.services.async_call(DOMAIN, "door_lockdown", {"entity_id": "lock.gate", "mode": mode}, blocking=True)
+    # Clearing it, or resetting a duress alarm, needs the unlock PIN.
+    for action, data in (("door_lockdown", {"mode": "clear"}), ("reset_door_duress", {})):
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(DOMAIN, action, {"entity_id": "lock.gate", **data}, blocking=True)
+        await hass.services.async_call(
+            DOMAIN, action, {"entity_id": "lock.gate", **data, "code": "1234"}, blocking=True
+        )
+    assert _commands(controller, "GXT_DOORS_TBL")[-6:] == ["9", "3", "4", "5", "6", "11"]
+    assert _state(hass, "lock.gate") == "locked"

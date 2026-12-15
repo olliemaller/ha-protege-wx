@@ -61,6 +61,7 @@ from .const import (
     CONF_PROTOCOL,
     DOMAIN,
     EVENT_LOGBOOK,
+    LOCKDOWN_MODES,
     MANUFACTURER,
     OPT_ALARMO_AREA,
     OPT_ALARMO_ENTITY,
@@ -134,6 +135,26 @@ _ACTIONS: dict[str, tuple[str, str, dict[Any, Any]]] = {
             vol.Optional("minutes"): _MINUTES,
             vol.Optional("code"): cv.string,
         },
+    ),
+    "disarm_all": (
+        Platform.ALARM_CONTROL_PANEL,
+        "async_service_disarm_all",
+        {vol.Optional("code"): cv.string},
+    ),
+    "set_24_hour": (
+        Platform.ALARM_CONTROL_PANEL,
+        "async_service_set_24_hour",
+        {vol.Required("armed"): cv.boolean, vol.Optional("code"): cv.string},
+    ),
+    "door_lockdown": (
+        Platform.LOCK,
+        "async_service_door_lockdown",
+        {vol.Required("mode"): vol.In(LOCKDOWN_MODES), vol.Optional("code"): cv.string},
+    ),
+    "reset_door_duress": (
+        Platform.LOCK,
+        "async_service_reset_duress",
+        {vol.Optional("code"): cv.string},
     ),
     "set_user_enabled": (
         Platform.ALARM_CONTROL_PANEL,

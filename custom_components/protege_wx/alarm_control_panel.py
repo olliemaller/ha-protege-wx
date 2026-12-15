@@ -356,6 +356,16 @@ class ProtegeArea(ProtegeEntity, AlarmControlPanelEntity, RestoreEntity):
     async def async_alarm_arm_vacation(self, code: str | None = None) -> None:
         await self.async_action("arm_vacation", code)
 
+    async def async_service_disarm_all(self, code: str | None = None) -> None:
+        """Disarm the area and its 24-hour part."""
+        await self._authorise(code, "disarm")
+        await self._command(self.coordinator.client.disarm_all(self.rec_id))
+
+    async def async_service_set_24_hour(self, armed: bool, code: str | None = None) -> None:
+        """Arm or disarm only the area's 24-hour part."""
+        await self._authorise(code, "arm" if armed else "disarm")
+        await self._command(self.coordinator.client.set_24_hour(self.rec_id, armed))
+
     async def async_service_set_user_enabled(self, user: str, enabled: bool) -> None:
         """Turn a user's PIN on or off without opening the options."""
         from .const import OPT_USERS, USER_ENABLED, USER_NAME

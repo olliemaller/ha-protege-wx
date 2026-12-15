@@ -8,6 +8,10 @@
 | `protege_wx.visitor_unlock` | lock | `minutes`: 1 to 240 (default from the options, 15). `code`: as above | Hold unlocked for `minutes`, then Home Assistant locks it |
 | `protege_wx.bypass` | zone sensor | `mode` (required): `none`, `temporary` (until disarmed) or `permanent`. `code`: a PIN | With PINs set up, bypassing a zone in an armed area needs a `code` from a user who can disarm |
 | `protege_wx.pulse_output` | output switch | `seconds` (required): 1 to 65535. `code`: a PIN, for an output that needs one | On for `seconds`, timed by the controller |
+| `protege_wx.disarm_all` | alarm panel | `code`: a PIN that can disarm | Disarm the area and its 24-hour part (24-hour zones such as tamper or fire) |
+| `protege_wx.set_24_hour` | alarm panel | `armed` (required): true or false. `code`: a PIN that can arm or disarm | Arm or disarm only the area's 24-hour part, leaving the rest as it is |
+| `protege_wx.door_lockdown` | lock | `mode` (required): `entry`, `exit`, `both`, `full` or `clear`. `code`: needed only for `clear`, when unlocking needs one | Put one door in the controller's own lockdown, or clear it. See [Door lockdown](#door-lockdown) |
+| `protege_wx.reset_door_duress` | lock | `code`: as for unlocking | Reset a duress alarm raised at the door |
 | `protege_wx.lockdown` | none: every door on every controller | none | Lock every door, for an emergency or a night routine. See [Lockdown](#lockdown) |
 | `protege_wx.set_user_enabled` | alarm panel | `user` (required): the user's name. `enabled` (required): true or false | Turn a user's PIN on or off without opening the options, for example a cleaner's PIN only on cleaning days. Admins only, as editing users in the options is; automations and scripts can run it |
 
@@ -28,7 +32,15 @@ So `mode: home` is refused by `protege_wx.arm`, and `mode: stay` is refused by `
 - **No PIN.** Locking only makes the site more secure, so, as with locking one door, it never asks for a PIN, even with "Require a PIN to unlock doors" on.
 - **Logged.** The logbook and the Home Assistant log say who ran it and how many doors locked, and the controller's own event log shows each door locked by the integration's operator.
 - **A door that doesn't lock doesn't stop the rest.** The action then fails with the names of the doors that didn't lock.
-- **It isn't the controller's lockdown mode.** The web interface has no lockdown command, so cards, keypads, exit buttons and schedules still work as normal, and a door schedule can unlock a door again at its next change. There's no "end lockdown": unlock the doors you want as usual.
+- **It isn't the controller's lockdown mode.** It locks each door the normal way, so cards, keypads, exit buttons and schedules still work as normal, and a door schedule can unlock a door again at its next change. There's no "end lockdown": unlock the doors you want as usual. For the controller's own lockdown, use `protege_wx.door_lockdown` on each door.
+
+### Door lockdown
+
+`protege_wx.door_lockdown` sends the controller's own lockdown command to one door, so the lockdown shows on the keypads and in the controller's event log, and a schedule can't unlock the door until it's cleared.
+
+- `entry`: only entry with access is allowed. `exit`: only exit with access. `both`: entry and exit with access. `full`: no one passes. `clear`: end the lockdown.
+- Putting a door in lockdown never needs a PIN and ends any visitor unlock on it. Clearing it needs the unlock PIN when "Require a PIN to unlock doors" is on.
+- The commands come from ICT's web API manual and have been tested against a simulated controller only.
 
 There's no lockdown button, because a button can't check who pressed it: put the action in a script if you want one on a dashboard, and only admins can run it from there.
 

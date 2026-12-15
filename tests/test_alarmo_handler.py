@@ -125,7 +125,7 @@ async def test_repair_when_alarmo_cant_take_sensors(hass: HomeAssistant, control
     assert ir.async_get(hass).async_get_issue(DOMAIN, f"alarmo_unsupported_{entry.entry_id}")
 
 
-async def test_zones_added_after_a_cold_start(hass: HomeAssistant, controller) -> None:  # noqa: F811
+async def test_zones_added_after_a_cold_start(hass: HomeAssistant, controller, caplog) -> None:  # noqa: F811
     fake = await _fake_alarmo(hass)
     hass.set_state(CoreState.not_running)
     entry = _entry(controller, alarmo_entity=ALARMO, alarmo_area=16, alarmo_direction="alarmo")
@@ -137,6 +137,7 @@ async def test_zones_added_after_a_cold_start(hass: HomeAssistant, controller) -
     assert fake.sensors
     await hass.config_entries.async_reload(entry.entry_id)  # unloading after start is clean
     await hass.async_block_till_done()
+    assert "Unable to remove" not in caplog.text
 
 
 async def test_changes_made_in_alarmo_survive_a_reload(hass: HomeAssistant, controller) -> None:  # noqa: F811
@@ -161,3 +162,15 @@ async def test_switching_away_after_alarmo_is_gone(hass: HomeAssistant, controll
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert not ir.async_get(hass).async_get_issue(DOMAIN, f"alarmo_unsupported_{entry.entry_id}")
+
+
+async def test_unread_zone_is_not_taken_out_of_alarmo(hass: HomeAssistant, controller) -> None:  # noqa: F811
+    fake = await _fake_alarmo(hass)
+    entry = _entry(controller, alarmo_entity=ALARMO, alarmo_area=16, alarmo_direction="alarmo")
+    await _setup(hass, entry)
+    await hass.async_block_till_done()
+    before = set(fake.sensors)
+    info = next(iter(entry.runtime_data.site.inputs.values()))
+    info.areas, info.details_known = [], False  # its detail read failed this time
+    await alarmo_sensors.async_sync_alarmo_sensors(hass, entry)
+    assert set(fake.sensors) == before  # a failed read doesn't remove the zone

@@ -82,6 +82,19 @@ def _alarmo_area(hass: HomeAssistant, entity_id: str) -> str | None:
     return unique_id.removeprefix(_UNIQUE_PREFIX) if unique_id.startswith(_UNIQUE_PREFIX) else None
 
 
+def _unread_zones(hass: HomeAssistant, entry: ProtegeConfigEntry) -> set[str]:
+    """Zones whose areas couldn't be read this time: never removed for that."""
+    runtime = entry.runtime_data
+    registry = er.async_get(hass)
+    uid = controller_uid(runtime.coordinator)
+    return {
+        entity_id
+        for info in runtime.site.inputs.values()
+        if not info.details_known
+        and (entity_id := registry.async_get_entity_id("binary_sensor", DOMAIN, f"{uid}_input_{info.id}"))
+    }
+
+
 def wanted_sensors(
     hass: HomeAssistant, entry: ProtegeConfigEntry, alarmo_area: str
 ) -> dict[str, dict[str, Any]]:
@@ -138,17 +151,22 @@ async def async_sync_alarmo_sensors(
     added = set(await store.async_load() or [])
     coordinator = _coordinator(hass)
     if not want:
-        if coordinator is not None:
-            try:
-                for entity_id in added:
-                    if coordinator.store.async_get_sensor(entity_id):
-                        coordinator.async_update_sensor_config(entity_id, {"remove": True})
-                async_dispatcher_send(hass, "alarmo_update_frontend")
-            except (AttributeError, TypeError, ValueError) as err:
-                _LOGGER.warning("Alarmo sensors: couldn't remove the zones added before: %s", err)
-        # Alarmo gone, or done: nothing more to look after.
-        await store.async_remove()
         _issue(hass, entry, False)
+        if not added:
+            return
+        if coordinator is None:
+            if not hass.config_entries.async_entries("alarmo"):
+                await store.async_remove()  # Alarmo uninstalled: nothing left to take out
+            return  # else Alarmo isn't loaded yet: try again next time
+        try:
+            for entity_id in added:
+                if coordinator.store.async_get_sensor(entity_id):
+                    coordinator.async_update_sensor_config(entity_id, {"remove": True})
+        except (AttributeError, TypeError, ValueError) as err:
+            _LOGGER.warning("Alarmo sensors: couldn't remove the zones added before: %s", err)
+            return
+        async_dispatcher_send(hass, "alarmo_update_frontend")
+        await store.async_remove()
         return
     try:
         if coordinator is None:
@@ -163,10 +181,11 @@ async def async_sync_alarmo_sensors(
                     continue  # in Alarmo already (added here or by hand): leave it as it is
                 coordinator.async_update_sensor_config(entity_id, dict(config))
                 added.add(entity_id)
-            for entity_id in added - wanted.keys():
+            unread = _unread_zones(hass, entry)
+            for entity_id in added - wanted.keys() - unread:
                 if coordinator.store.async_get_sensor(entity_id):
                     coordinator.async_update_sensor_config(entity_id, {"remove": True})
-            added &= wanted.keys()
+            added &= wanted.keys() | unread
         finally:
             await store.async_save(sorted(added))  # so a part-way failure isn't forgotten
         async_dispatcher_send(hass, "alarmo_update_frontend")

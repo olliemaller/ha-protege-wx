@@ -247,9 +247,9 @@ class ProtegeArea(ProtegeEntity, AlarmControlPanelEntity, RestoreEntity):
             "exit_delay": status.state == "exit_delay",
             "flags": sorted(status.flags),
             "alarms_in_memory": "alarms_in_memory" in status.flags,
+            # Always present (empty when ready), so templates and checks can rely on it.
+            "open_zones": self.coordinator.open_zones(self.rec_id) if status.not_ready else [],
         }
-        if status.not_ready:
-            attributes["open_zones"] = self.coordinator.open_zones(self.rec_id)
         return attributes
 
     # ── commands ───────────────────────────────────────────────────────────

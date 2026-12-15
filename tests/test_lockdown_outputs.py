@@ -278,3 +278,8 @@ async def test_full_door_lockdown_is_for_admins_only(
         blocking=True, context=Context(user_id=hass_admin_user.id),
     )
     assert _commands(controller, "GXT_DOORS_TBL") == ["5", "9"]
+
+
+async def test_open_zones_attribute_is_always_there(hass: HomeAssistant, controller) -> None:
+    await _setup(hass, _entry(controller))
+    assert hass.states.get(ALARM).attributes["open_zones"] == []

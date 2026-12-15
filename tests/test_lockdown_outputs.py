@@ -265,7 +265,7 @@ async def test_full_door_lockdown_is_for_admins_only(
     with pytest.raises(Unauthorized):
         await hass.services.async_call(
             DOMAIN, "door_lockdown", {"entity_id": "lock.gate", "mode": "full"},
-            blocking=True, context=Context(user_id=hass_read_only_user.id),
+            blocking=True, context=Context(user_id=user.id),
         )
     assert not [c for c in controller.state.commands if "GXT_DOORS_TBL" in c]
     # Other modes stay open to every user; admins can run a full lockdown.

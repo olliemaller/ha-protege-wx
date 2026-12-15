@@ -44,7 +44,7 @@ With **Alarmo handles everything**, Alarmo's notifications and actions take over
 
 - each zone goes into Alarmo with its type (door, window, motion, tamper, environmental) and the modes it's armed in. Zones the controller leaves out when stay-armed are left out of Home, and out of Night when Night is set to stay;
 - the zones go in **switched off**, so Alarmo never raises a second alarm of its own and can't fire during the controller's entry delay. The controller decides, and the sync triggers Alarmo when it goes into alarm, including 24-hour zones such as tamper or fire while disarmed;
-- a sensor you set up in Alarmo yourself is never changed. Switching to another direction, or removing the integration, takes out only the zones it added;
+- a zone already in Alarmo is never rewritten, so a sensor you set up yourself, or a change you make to an added zone (switching it on, groups, modes), stays. Switching to another direction, or removing the integration, takes out only the zones it added;
 - Alarmo has no official way for another integration to add sensors, so this uses the same method as Alarmo's settings page. If an Alarmo update changes it, a repair says so, and arming, disarming and triggering keep working.
 
 For most homes, the Protege panel and PINs on their own are enough.

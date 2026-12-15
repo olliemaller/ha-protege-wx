@@ -2,7 +2,9 @@ name: Alarmo watch
 
 # "Alarmo handles everything" uses Alarmo's own internal methods to add sensors.
 # Once a day this checks Alarmo's newest release still has them, and opens an
-# issue (once per Alarmo version) if not. It never changes code by itself.
+# issue (once per Alarmo version) if not, and the run stays red until it's
+# fixed. It never changes code by itself. GitHub pauses scheduled runs after
+# 60 days without repository activity; re-enable it under Actions if so.
 
 on:
   schedule:
@@ -44,9 +46,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.check.outputs.tag }}
         run: |
-          title="Alarmo $TAG changed what \"Alarmo handles everything\" uses"
-          if gh issue list --state all --search "in:title \"$title\"" --json number -q '.[0].number' | grep -q .; then
-            echo "Issue already open for $TAG"; exit 0
+          title="Alarmo $TAG changed what the Alarmo handler uses"
+          # One issue per Alarmo version; the run stays red while the check fails.
+          if gh issue list --state all --search "$TAG in:title" --json title -q '.[].title' | grep -Fxq "$title"; then
+            echo "Issue already filed for $TAG"; exit 1
           fi
           {
             echo "The daily Alarmo watch found that Alarmo $TAG no longer has:"

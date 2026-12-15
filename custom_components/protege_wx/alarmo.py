@@ -165,7 +165,9 @@ class AlarmoSync:
             and entity_id == area.entity_id
             and new is not None
             and new.state == AlarmControlPanelState.TRIGGERED
-            and (old is None or old.state != AlarmControlPanelState.TRIGGERED)
+            and old is not None
+            # Not after a reconnect: Alarmo may have finished that alarm already.
+            and old.state not in (AlarmControlPanelState.TRIGGERED, STATE_UNAVAILABLE, STATE_UNKNOWN)
         ):
             self.entry.async_create_task(self.hass, self._trigger_alarmo(), "protege_wx alarmo trigger")
             return

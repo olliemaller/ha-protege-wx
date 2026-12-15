@@ -7,7 +7,8 @@ changes it, a repair issue says so instead of failing quietly.
 The zones go in switched off: the controller still detects and sounds the
 siren, and the sync triggers Alarmo when the controller goes into alarm. So
 Alarmo shows every zone but never raises a second alarm of its own. Only the
-sensors added here are ever changed or removed; ones set up by hand are left.
+sensors added here are ever removed, and a zone already in Alarmo is never rewritten, so changes made on
+Alarmo's own page stay.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -126,38 +128,48 @@ def _issue(hass: HomeAssistant, entry: ProtegeConfigEntry, problem: bool) -> Non
 async def async_sync_alarmo_sensors(
     hass: HomeAssistant, entry: ProtegeConfigEntry, *, wanted_on: bool | None = None
 ) -> None:
-    """Add, update or remove the zones this integration put in Alarmo."""
+    """Add the zones missing from Alarmo, or remove the ones added here before.
+
+    A zone already in Alarmo is never rewritten, so changes made in Alarmo's
+    own page (modes, groups, switching it on) stay.
+    """
     want = handled_by_alarmo(entry) if wanted_on is None else wanted_on
     store = _store(hass, entry)
     added = set(await store.async_load() or [])
-    if not want and not added:
+    coordinator = _coordinator(hass)
+    if not want:
+        if coordinator is not None:
+            try:
+                for entity_id in added:
+                    if coordinator.store.async_get_sensor(entity_id):
+                        coordinator.async_update_sensor_config(entity_id, {"remove": True})
+                async_dispatcher_send(hass, "alarmo_update_frontend")
+            except (AttributeError, TypeError, ValueError) as err:
+                _LOGGER.warning("Alarmo sensors: couldn't remove the zones added before: %s", err)
+        # Alarmo gone, or done: nothing more to look after.
+        await store.async_remove()
         _issue(hass, entry, False)
         return
-    coordinator = _coordinator(hass)
     try:
         if coordinator is None:
             raise LookupError("Alarmo isn't loaded")
-        sensors = coordinator.store
-        if not want:
-            for entity_id in added:
-                if sensors.async_get_sensor(entity_id):
-                    coordinator.async_update_sensor_config(entity_id, {"remove": True})
-            await store.async_remove()
-            _issue(hass, entry, False)
-            return
         alarmo_area = _alarmo_area(hass, entry.options[OPT_ALARMO_ENTITY])
         if alarmo_area is None:
             raise LookupError(f"{entry.options[OPT_ALARMO_ENTITY]} isn't an Alarmo area")
         wanted = wanted_sensors(hass, entry, alarmo_area)
-        for entity_id, config in wanted.items():
-            if sensors.async_get_sensor(entity_id) and entity_id not in added:
-                continue  # set up by hand: leave it alone
-            coordinator.async_update_sensor_config(entity_id, dict(config))
-            added.add(entity_id)
-        for entity_id in added - wanted.keys():
-            if sensors.async_get_sensor(entity_id):
-                coordinator.async_update_sensor_config(entity_id, {"remove": True})
-        await store.async_save(sorted(added & wanted.keys()))
+        try:
+            for entity_id, config in wanted.items():
+                if coordinator.store.async_get_sensor(entity_id):
+                    continue  # in Alarmo already (added here or by hand): leave it as it is
+                coordinator.async_update_sensor_config(entity_id, dict(config))
+                added.add(entity_id)
+            for entity_id in added - wanted.keys():
+                if coordinator.store.async_get_sensor(entity_id):
+                    coordinator.async_update_sensor_config(entity_id, {"remove": True})
+            added &= wanted.keys()
+        finally:
+            await store.async_save(sorted(added))  # so a part-way failure isn't forgotten
+        async_dispatcher_send(hass, "alarmo_update_frontend")
     except (LookupError, AttributeError, TypeError, ValueError) as err:
         _LOGGER.warning("Alarmo sensors: couldn't update Alarmo's sensor list: %s", err)
         _issue(hass, entry, True)

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from homeassistant.const import EVENT_CALL_SERVICE
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import async_capture_events
@@ -123,3 +123,41 @@ async def test_repair_when_alarmo_cant_take_sensors(hass: HomeAssistant, control
     await _setup(hass, entry)
     await hass.async_block_till_done()
     assert ir.async_get(hass).async_get_issue(DOMAIN, f"alarmo_unsupported_{entry.entry_id}")
+
+
+async def test_zones_added_after_a_cold_start(hass: HomeAssistant, controller) -> None:  # noqa: F811
+    fake = await _fake_alarmo(hass)
+    hass.set_state(CoreState.not_running)
+    entry = _entry(controller, alarmo_entity=ALARMO, alarmo_area=16, alarmo_direction="alarmo")
+    await _setup(hass, entry)
+    assert not fake.sensors  # waits for Home Assistant (and Alarmo) to finish starting
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert fake.sensors
+    await hass.config_entries.async_reload(entry.entry_id)  # unloading after start is clean
+    await hass.async_block_till_done()
+
+
+async def test_changes_made_in_alarmo_survive_a_reload(hass: HomeAssistant, controller) -> None:  # noqa: F811
+    fake = await _fake_alarmo(hass)
+    entry = _entry(controller, alarmo_entity=ALARMO, alarmo_area=16, alarmo_direction="alarmo")
+    await _setup(hass, entry)
+    await hass.async_block_till_done()
+    zone = next(iter(fake.sensors))
+    fake.sensors[zone]["enabled"] = True  # switched on in Alarmo's page
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert fake.sensors[zone]["enabled"] is True
+
+
+async def test_switching_away_after_alarmo_is_gone(hass: HomeAssistant, controller) -> None:  # noqa: F811
+    await _fake_alarmo(hass)
+    entry = _entry(controller, alarmo_entity=ALARMO, alarmo_area=16, alarmo_direction="alarmo")
+    await _setup(hass, entry)
+    await hass.async_block_till_done()
+    hass.data.pop("alarmo")  # Alarmo uninstalled
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "alarmo_direction": "to_alarmo"})
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, f"alarmo_unsupported_{entry.entry_id}")

@@ -29,11 +29,10 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
-    EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -50,6 +49,7 @@ from homeassistant.helpers.service import (
     async_register_admin_service,
     entity_service_call,
 )
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from .alarmo import AlarmoSync
@@ -380,17 +380,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> b
         entry.async_on_unload(sync.async_stop)
     # Adds Alarmo's zones, or takes away the ones added before. Alarmo may load
     # after this integration, so wait for Home Assistant to finish starting.
-    if hass.is_running:
+
+    @callback
+    def _alarmo_sensors(_: HomeAssistant) -> None:
         entry.async_create_task(hass, async_sync_alarmo_sensors(hass, entry), "protege_wx alarmo sensors")
-    else:
-        entry.async_on_unload(
-            hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_STARTED,
-                lambda _: entry.async_create_task(
-                    hass, async_sync_alarmo_sensors(hass, entry), "protege_wx alarmo sensors"
-                ),
-            )
-        )
+
+    entry.async_on_unload(async_at_started(hass, _alarmo_sensors))
     return True
 
 

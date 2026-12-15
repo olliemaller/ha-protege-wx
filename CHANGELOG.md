@@ -2,7 +2,7 @@
 
 ## 0.13.0
 
-- New: **Alarmo handles everything**, a third Alarmo sync direction. It syncs both ways, puts every zone of the area in Alarmo's sensor list (switched off, so Alarmo never alarms on its own), and triggers Alarmo when the controller goes into alarm, so Alarmo's notifications and actions run. Switching away removes only the zones it added. A repair appears if Alarmo can't take the sensors, and a daily workflow opens an issue when a new Alarmo release changes what it relies on. Tested against a simulated Alarmo; see [Alarmo](docs/Apple-Home-and-Alarmo.md#who-handles-the-alarm).
+- New: **Alarmo handles everything**, a third Alarmo sync direction. It syncs both ways, puts every zone of the area in Alarmo's sensor list (switched off, so Alarmo never alarms on its own), and triggers Alarmo when the controller goes into alarm, so Alarmo's notifications and actions run. Zones already in Alarmo are never rewritten, so changes made on Alarmo's page stay; switching away removes only the zones it added. A repair appears if Alarmo can't take the sensors, and a daily workflow opens an issue when a new Alarmo release changes what it relies on. Tested against a simulated Alarmo; see [Alarmo](docs/Apple-Home-and-Alarmo.md#who-handles-the-alarm).
 
 ## 0.12.0
 

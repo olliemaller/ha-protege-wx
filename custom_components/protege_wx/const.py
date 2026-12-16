@@ -43,7 +43,8 @@ OPT_ALARMO_ENTITY: Final = "alarmo_entity"
 OPT_ALARMO_AREA: Final = "alarmo_area"
 OPT_ALARMO_CODE: Final = "alarmo_code"
 OPT_ALARMO_DIRECTION: Final = "alarmo_direction"
-ALARMO_DIRECTIONS: Final = ("both", "to_alarmo")
+ALARMO_HANDLES: Final = "alarmo"  # two-way, plus zones in Alarmo and alarms passed on
+ALARMO_DIRECTIONS: Final = ("both", "to_alarmo", ALARMO_HANDLES)
 
 NIGHT_MODES: Final = ("instant", "stay", "off")
 # What the protege_wx.arm action accepts: the controller's own arm modes.

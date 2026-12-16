@@ -1122,6 +1122,10 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
 
     # ── arm-failure feedback ───────────────────────────────────────────────
 
+    def area_inputs(self, area_id: int) -> list[InputInfo]:
+        """The zones known to be in an area (not ones whose areas aren't read yet)."""
+        return [info for info in self.site.inputs.values() if area_id in info.areas]
+
     def _area_inputs(self, area_id: int, stay: bool) -> Iterator[InputInfo]:
         for info in self.site.inputs.values():
             if area_id not in info.areas and (info.details_known or not info.in_use):

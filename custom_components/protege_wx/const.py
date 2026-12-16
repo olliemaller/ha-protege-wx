@@ -49,6 +49,7 @@ NIGHT_MODES: Final = ("instant", "stay", "off")
 # What the protege_wx.arm action accepts: the controller's own arm modes.
 ARM_MODES: Final = ("away", "stay", "instant")
 BYPASS_MODES: Final = ("none", "temporary", "permanent")
+LOCKDOWN_MODES: Final = ("entry", "exit", "both", "full", "clear")
 DEFAULT_EXIT_DELAY: Final = 60
 DEFAULT_ENTRY_DELAY: Final = 30
 

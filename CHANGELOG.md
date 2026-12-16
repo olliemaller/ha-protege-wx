@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+Needs aioprotegewx 0.1.7.
+
+- New: `protege_wx.disarm_all` disarms an area and its 24-hour part, and `protege_wx.set_24_hour` arms or disarms only the 24-hour part. Both check PINs like the alarm panel does.
+- New: `protege_wx.door_lockdown` puts one door in the controller's own lockdown (entry only, exit only, both with access, or full) or clears it, and `protege_wx.reset_door_duress` resets a door duress alarm. A `full` lockdown is for admins only (automations, and scripts started by an admin, can run it). Lockdown needs no PIN; clearing it and resetting duress need the unlock PIN when that's on. Tested against a simulated controller only.
+- Fixed: the alarm panel's `open_zones` attribute is now always there (an empty list when every zone is closed). Before, it was missing while ready, so Spook reported the notifications blueprint as reading an attribute it couldn't find.
+
 ## 0.11.0
 
 Released 14 December 2026. Needs aioprotegewx 0.1.6.

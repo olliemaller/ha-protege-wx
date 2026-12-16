@@ -38,6 +38,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
     ServiceValidationError,
+    Unauthorized,
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -61,6 +62,7 @@ from .const import (
     CONF_PROTOCOL,
     DOMAIN,
     EVENT_LOGBOOK,
+    LOCKDOWN_MODES,
     MANUFACTURER,
     OPT_ALARMO_AREA,
     OPT_ALARMO_ENTITY,
@@ -134,6 +136,26 @@ _ACTIONS: dict[str, tuple[str, str, dict[Any, Any]]] = {
             vol.Optional("minutes"): _MINUTES,
             vol.Optional("code"): cv.string,
         },
+    ),
+    "disarm_all": (
+        Platform.ALARM_CONTROL_PANEL,
+        "async_service_disarm_all",
+        {vol.Optional("code"): cv.string},
+    ),
+    "set_24_hour": (
+        Platform.ALARM_CONTROL_PANEL,
+        "async_service_set_24_hour",
+        {vol.Required("armed"): cv.boolean, vol.Optional("code"): cv.string},
+    ),
+    "door_lockdown": (
+        Platform.LOCK,
+        "async_service_door_lockdown",
+        {vol.Required("mode"): vol.In(LOCKDOWN_MODES), vol.Optional("code"): cv.string},
+    ),
+    "reset_door_duress": (
+        Platform.LOCK,
+        "async_service_reset_duress",
+        {vol.Optional("code"): cv.string},
     ),
     "set_user_enabled": (
         Platform.ALARM_CONTROL_PANEL,
@@ -235,6 +257,12 @@ async def _async_handle_action(
     hass: HomeAssistant, entity_domain: str, method: str, call: ServiceCall
 ) -> None:
     """Run an action on the targeted entities of loaded entries."""
+    # A full lockdown stops anyone passing, so only admins (and automations
+    # and scripts, which run without a user) may start one, as with lockdown.
+    if call.service == "door_lockdown" and call.data.get("mode") == "full" and call.context.user_id:
+        user = await hass.auth.async_get_user(call.context.user_id)
+        if user is None or not user.is_admin:
+            raise Unauthorized(context=call.context)
     entities: dict[str, Entity] = {
         entity_id: entity
         for platform in async_get_platforms(hass, DOMAIN)

@@ -97,6 +97,18 @@ class ProtegeDoorLock(ProtegeEntity, LockEntity):
         if hold_open and self._visitors:
             self._visitors.cancel(self.rec_id)  # held open on purpose: no relock
 
+    async def async_service_door_lockdown(self, mode: str, code: str | None = None) -> None:
+        """Lockdown makes a door safer, so only clearing it needs the unlock PIN."""
+        if mode == "clear":
+            await self.coordinator.async_authorise_unlock(code)
+        await self._command(self.coordinator.client.lockdown_door(self.rec_id, mode))
+        if mode != "clear" and self._visitors:
+            self._visitors.cancel(self.rec_id)  # no visitor relock fighting the lockdown
+
+    async def async_service_reset_duress(self, code: str | None = None) -> None:
+        await self.coordinator.async_authorise_unlock(code)
+        await self._command(self.coordinator.client.reset_door_duress(self.rec_id))
+
     async def async_visitor_unlock(self, minutes: int | None = None, code: str | None = None) -> None:
         """Hold the door unlocked for a while, then lock it again."""
         await self.coordinator.async_authorise_unlock(code)

@@ -236,7 +236,9 @@ class FakeController:
     def _control(self, sub: str, rec: int, cmd: int, fields: dict) -> str:
         if sub == "GXT_AREAS_TBL":
             area = self.state.names["GXT_AREAS_TBL"][rec]
-            if cmd == 0:
+            if cmd in (1, 11):  # 24-hour part only: main state unchanged
+                return "OK"
+            if cmd in (0, 2):
                 self.state.areas[rec][1:3] = [0, 0]
                 self.log(f"Area {area} Disarmed By Home Assistant")
                 return "OK"
@@ -271,7 +273,10 @@ class FakeController:
             return "OK"
         if sub == "GXT_DOORS_TBL":
             name = self.state.names["GXT_DOORS_TBL"][rec]
-            self.state.doors[rec][0] = {0: 0, 1: 7, 2: 9}.get(cmd, 7)
+            if cmd == 11:  # duress reset doesn't move the lock
+                return "OK"
+            # 3/4/5/9 lockdown (entry, exit, both, full), 6 clear (locked)
+            self.state.doors[rec][0] = {0: 0, 1: 7, 2: 9, 3: 19, 4: 21, 5: 20, 6: 0, 9: 22}.get(cmd, 7)
             self.log(f"Door {name} {'Locked' if cmd == 0 else 'Unlocked'} By Home Assistant")
             return "OK"
         if sub == "GXT_INPUTS_TBL":

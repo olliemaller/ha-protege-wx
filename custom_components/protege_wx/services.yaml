@@ -138,3 +138,64 @@ set_user_enabled:
         boolean:
 
 lockdown:
+
+disarm_all:
+  target:
+    entity:
+      integration: protege_wx
+      domain: alarm_control_panel
+  fields:
+    code:
+      selector:
+        text:
+          type: password
+
+set_24_hour:
+  target:
+    entity:
+      integration: protege_wx
+      domain: alarm_control_panel
+  fields:
+    armed:
+      required: true
+      default: true
+      selector:
+        boolean:
+    code:
+      selector:
+        text:
+          type: password
+
+door_lockdown:
+  target:
+    entity:
+      integration: protege_wx
+      domain: lock
+  fields:
+    mode:
+      required: true
+      default: full
+      selector:
+        select:
+          translation_key: lockdown_mode
+          options:
+            - entry
+            - exit
+            - both
+            - full
+            - clear
+    code:
+      selector:
+        text:
+          type: password
+
+reset_door_duress:
+  target:
+    entity:
+      integration: protege_wx
+      domain: lock
+  fields:
+    code:
+      selector:
+        text:
+          type: password

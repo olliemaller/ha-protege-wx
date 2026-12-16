@@ -279,6 +279,15 @@
         "sat": "Saturday",
         "sun": "Sunday"
       }
+    },
+    "lockdown_mode": {
+      "options": {
+        "entry": "Entry with access only",
+        "exit": "Exit with access only",
+        "both": "Entry and exit with access",
+        "full": "Full lockdown (no one)",
+        "clear": "Clear lockdown"
+      }
     }
   },
   "entity": {
@@ -709,6 +718,54 @@
     "lockdown": {
       "name": "Lockdown",
       "description": "Lock every door on every Protege WX controller, with each door's own lock command. Admins only."
+    },
+    "disarm_all": {
+      "name": "Disarm all",
+      "description": "Disarm an area and its 24-hour part (24-hour zones such as tamper or fire). Those zones stop alarming until the 24-hour part is armed again.",
+      "fields": {
+        "code": {
+          "name": "PIN",
+          "description": "A user's PIN allowed to disarm. Needed only when PINs are set up in the integration's options."
+        }
+      }
+    },
+    "set_24_hour": {
+      "name": "Arm or disarm 24-hour",
+      "description": "Arm or disarm only an area's 24-hour part (tamper, fire and other 24-hour zones), leaving the rest as it is. Disarmed, those zones don't alarm.",
+      "fields": {
+        "armed": {
+          "name": "Armed",
+          "description": "On to arm the 24-hour part, off to disarm it."
+        },
+        "code": {
+          "name": "PIN",
+          "description": "A user's PIN allowed to arm or disarm. Needed only when PINs are set up in the integration's options."
+        }
+      }
+    },
+    "door_lockdown": {
+      "name": "Door lockdown",
+      "description": "Put one door in lockdown with the controller's own command, or clear it. Shows on the keypads and in the controller's event log.",
+      "fields": {
+        "mode": {
+          "name": "Mode",
+          "description": "Who can still pass: entry or exit only with access, both with access, full (no one, admins only), or clear to end the lockdown."
+        },
+        "code": {
+          "name": "PIN",
+          "description": "Needed only to clear a lockdown, and only when \"Require a PIN to unlock doors\" is on."
+        }
+      }
+    },
+    "reset_door_duress": {
+      "name": "Reset door duress",
+      "description": "Reset a duress alarm raised at a door.",
+      "fields": {
+        "code": {
+          "name": "PIN",
+          "description": "A user's PIN. Needed only when \"Require a PIN to unlock doors\" is on in the integration's options."
+        }
+      }
     }
   },
   "issues": {

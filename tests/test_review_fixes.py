@@ -6,7 +6,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from aioprotegewx import ProtegeConnectionError
+from aioprotegewx import ProtegeCommandError, ProtegeConnectionError
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
@@ -394,3 +394,56 @@ async def test_an_alarmo_disarm_stops_arm_when_ready(hass: HomeAssistant, contro
     hass.states.async_set("alarm_control_panel.alarmo", "disarmed")
     await hass.async_block_till_done()
     await _close_and_check_not_armed(hass, controller, entry)
+
+
+# ── safety fixes: visitor unlock ────────────────────────────────────────────
+
+
+async def test_a_visitor_unlock_whose_reply_is_lost_still_relocks(
+    hass: HomeAssistant, controller, hass_storage
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    client = entry.runtime_data.client
+    unlock = client.unlock_door
+    key = f"{DOMAIN}.{entry.entry_id}.visitor"
+
+    async def unlock_then_time_out(door_id, *, latched=False):
+        assert "0" in hass_storage[key]["data"]["doors"]  # already saved, in case of a crash
+        await unlock(door_id, latched=latched)
+        raise ProtegeConnectionError("timed out")
+
+    with patch.object(client, "unlock_door", unlock_then_time_out), pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN, "visitor_unlock", {"entity_id": LOCK, "minutes": 2}, blocking=True
+        )
+    await _refresh(hass, entry)
+    assert controller.state.doors[0][0] == 9  # latched open
+    await _tick(hass, 125)
+    assert _door_commands(controller) == [2, 0]
+
+
+async def test_a_refused_visitor_unlock_leaves_no_relock(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    visitors = entry.runtime_data.visitors
+    refused = patch.object(
+        entry.runtime_data.client, "unlock_door", AsyncMock(side_effect=ProtegeCommandError("FAIL"))
+    )
+    with refused, pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "visitor_unlock", {"entity_id": LOCK}, blocking=True)
+    assert not visitors.until and not visitors._timers
+    assert not (await visitors._store.async_load() or {}).get("doors")
+
+    # Refused while the door is already open for a visitor: that re-lock stays.
+    await hass.services.async_call(
+        DOMAIN, "visitor_unlock", {"entity_id": LOCK, "minutes": 2}, blocking=True
+    )
+    until = visitors.until[0]
+    with refused, pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN, "visitor_unlock", {"entity_id": LOCK, "minutes": 60}, blocking=True
+        )
+    assert visitors.until == {0: until}
+    await _tick(hass, 125)
+    assert _door_commands(controller) == [2, 0]

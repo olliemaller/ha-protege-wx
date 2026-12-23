@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Security: disarming an area now also stops its **Arm when ready**. Before, the wait carried on, so the area armed as soon as the last door closed behind whoever had just disarmed it. This covers the alarm panel, the all-areas panel, `protege_wx.disarm_all`, voice, notification buttons, Alarmo, and a disarm at a keypad, a reader or by a schedule. The wait ends as `cancelled`.
+- Security: a visitor unlock saves its re-lock before it unlocks the door. Before, if the controller unlocked the door but its reply was lost, or Home Assistant stopped at that moment, the door stayed unlocked with nothing to lock it. If the controller refuses the unlock, no re-lock is left behind.
 
 ## 0.13.0
 

@@ -2698,6 +2698,29 @@ async def test_alarm_history_calendar(hass: HomeAssistant, controller) -> None:
     assert len(events) == 1 and events[0].summary.startswith("Alarm armed") and "Jane Citizen" in events[0].summary
 
 
+HISTORY = "calendar.protege_wx_controller_alarm_history"
+
+
+def _at(controller, minutes_ago: float) -> None:
+    """The next line is logged (a second after) this long ago."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    controller.clock = dt_util.now().replace(tzinfo=None, microsecond=0) - timedelta(minutes=minutes_ago)
+
+
+async def test_calendar_shows_armed_during_another_entry(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("Area Alarm Fire Alarm Activated")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"  # the alarm entry is over, the arming isn't
+    assert "armed" in hass.states.get(HISTORY).attributes["message"]
+
+
 def test_all_areas_state() -> None:
     from types import SimpleNamespace
 

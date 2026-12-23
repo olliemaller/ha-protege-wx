@@ -140,9 +140,10 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
 
     @property
     def event(self) -> CalendarEvent | None:
-        """The most recent entry (the current armed period, if any)."""
+        """The current armed period or alarm, else the most recent entry."""
+        now = dt_util.now()
         events = self._all()
-        return events[-1] if events else None
+        return next((e for e in reversed(events) if e.start <= now < e.end), events[-1] if events else None)
 
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime

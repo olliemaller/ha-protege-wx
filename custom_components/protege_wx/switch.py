@@ -98,15 +98,16 @@ class ProtegeHoldOpenSwitch(ProtegeEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         if self.coordinator.unlock_needs_code:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="unlock_needs_pin")
-        await self._command(self.coordinator.client.unlock_door(self.rec_id, latched=True))
-        self._cancel_visitor()  # held open on purpose: no visitor relock
+        # Held open on purpose: no visitor relock.
+        await self._command(
+            self.coordinator.client.unlock_door(self.rec_id, latched=True), self._cancel_visitor
+        )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         # Only undo our own latch; don't lock a door a schedule has unlocked.
         # Unknown might be latched, so that locks.
         if self.is_on is not False:
-            await self._command(self.coordinator.client.lock_door(self.rec_id))
-            self._cancel_visitor()
+            await self._command(self.coordinator.client.lock_door(self.rec_id), self._cancel_visitor)
 
     async def async_service_pulse(self, seconds: int, code: str | None = None) -> None:
         raise ServiceValidationError(

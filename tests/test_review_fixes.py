@@ -498,6 +498,150 @@ def test_slow_pin_guessing_locks_too() -> None:
     assert tries >= guard.DAY_FAILURES
 
 
+async def _visit(hass: HomeAssistant, minutes: int) -> None:
+    await hass.services.async_call(
+        DOMAIN, "visitor_unlock", {"entity_id": LOCK, "minutes": minutes}, blocking=True
+    )
+
+
+@pytest.mark.parametrize("queued", [True, False])  # behind the lock, or after it during its re-read
+@pytest.mark.parametrize(
+    "lock", [("switch", "turn_off", "switch.front_door_hold_open"), ("lock", "lock", LOCK)]
+)
+async def test_a_lock_still_finishing_keeps_a_new_visitors_relock(
+    hass: HomeAssistant, controller, lock: tuple[str, str, str], queued: bool
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    data = entry.runtime_data
+    domain, service, entity_id = lock
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.front_door_hold_open"}, blocking=True
+    )
+    unlock, refresh = data.client.unlock_door, data.coordinator.async_refresh_all
+    locked, unlocked, go = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_unlock(door_id: int, *, latched: bool = False) -> None:
+        if queued:
+            await go.wait()
+        await unlock(door_id, latched=latched)
+        unlocked.set()
+
+    async def slow_refresh() -> None:
+        if not locked.is_set():  # the lock's own
+            locked.set()
+            await (go if queued else unlocked).wait()
+        await refresh()
+
+    with (
+        patch.object(data.client, "unlock_door", slow_unlock),
+        patch.object(data.coordinator, "async_refresh_all", slow_refresh),
+    ):
+        locking = hass.async_create_task(
+            hass.services.async_call(domain, service, {"entity_id": entity_id}, blocking=True)
+        )
+        await locked.wait()
+        visit = hass.async_create_task(  # the button: calls to the lock itself wait their turn
+            hass.services.async_call(
+                "button", "press", {"entity_id": "button.front_door_visitor_unlock"}, blocking=True
+            )
+        )
+        await asyncio.sleep(0.05)
+        go.set()
+        await asyncio.gather(locking, visit)
+    assert _door_commands(controller) == [2, 0, 2]
+    await _tick(hass, 3600)
+    assert _door_commands(controller) == [2, 0, 2, 0]
+
+
+async def test_a_relock_answered_late_keeps_a_new_visitors_relock(
+    hass: HomeAssistant, controller, hass_storage
+) -> None:
+    """The first visitor's time runs out while the second unlock is on its way."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    client, visitors = entry.runtime_data.client, entry.runtime_data.visitors
+    await _visit(hass, 1)
+    lock, unlock = client.lock_door, client.unlock_door
+    started, go, locked = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_lock(door_id: int) -> None:
+        started.set()
+        await go.wait()
+        await lock(door_id)
+        locked.set()
+
+    async def slow_unlock(door_id: int, *, latched: bool = False) -> None:
+        await locked.wait()
+        await asyncio.sleep(0.05)
+        await unlock(door_id, latched=latched)
+
+    with patch.object(client, "lock_door", slow_lock), patch.object(client, "unlock_door", slow_unlock):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=65))
+        await started.wait()
+        visit = hass.async_create_task(_visit(hass, 15))
+        await asyncio.sleep(0.05)
+        go.set()
+        await visit
+    assert _door_commands(controller) == [2, 0, 2]
+    assert 0 in visitors.until and 0 in visitors._timers
+    assert "0" in hass_storage[f"{DOMAIN}.{entry.entry_id}.visitor"]["data"]["doors"]
+    await _tick(hass, 16 * 60)
+    assert _door_commands(controller) == [2, 0, 2, 0]
+
+
+async def test_a_failed_relock_is_not_retried_during_a_new_visit(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    client = entry.runtime_data.client
+    await _visit(hass, 1)
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def failing_lock(_door_id: int) -> None:
+        started.set()
+        await go.wait()
+        raise ProtegeConnectionError("lost")
+
+    with patch.object(client, "lock_door", failing_lock):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=65))
+        await started.wait()
+        await _visit(hass, 15)
+        go.set()
+        await asyncio.sleep(0.05)
+    await _tick(hass, 100)  # past the 30 s retry
+    assert _door_commands(controller) == [2, 2]
+    await _tick(hass, 16 * 60)
+    assert _door_commands(controller) == [2, 2, 0]
+
+
+async def test_a_relock_that_comes_due_leaves_a_new_visit_alone(hass: HomeAssistant, controller) -> None:
+    """The new unlock runs while the old re-lock is still reading the door."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    client = entry.runtime_data.client
+    await _visit(hass, 1)
+    read = client.door_status
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def slow_read():
+        if started.is_set():
+            return await read()
+        started.set()
+        result = await read()
+        await go.wait()
+        return result
+
+    with patch.object(client, "door_status", slow_read):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=65))
+        await started.wait()
+        await _visit(hass, 15)
+        go.set()
+        await asyncio.sleep(0.05)
+    assert _door_commands(controller) == [2, 2]
+    await _tick(hass, 16 * 60)
+    assert _door_commands(controller) == [2, 2, 0]
+
+
 # ── safety fixes: doors held open ───────────────────────────────────────────
 
 HOLD_OPEN = "switch.front_door_hold_open"

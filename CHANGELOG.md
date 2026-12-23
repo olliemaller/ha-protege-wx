@@ -8,6 +8,8 @@
 - Security: the PIN of a user who is turned off, expired, outside their hours or not allowed to do something now gets the same "Wrong PIN" answer as any other, without the user's name, and counts as a wrong PIN. The reason goes to Home Assistant's log at info level.
 - Fixed: the **door unlock schedule** blueprint left the door unlocked if the controller was offline, or the lock command failed, when the schedule ended. It now locks the door when the controller is back, and tries again every 30 seconds until it's locked. **Import the blueprint again to get this.**
 - Fixed: turning a door's **Hold open** switch off locks the door when its state isn't known, instead of doing nothing.
+- Fixed: one empty or `FAIL` reply to a status read made every area, zone or door unavailable for a moment. The last readings are now kept for up to two such replies in a row, as they already were for a "command failed" reply.
+- Changed: a command that fails now says "The command wasn't confirmed" with the reason, because with a lost reply the controller may have run it.
 
 ## 0.13.0
 

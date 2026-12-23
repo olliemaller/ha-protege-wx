@@ -525,7 +525,7 @@
       "message": "The controller can't force arm in stay mode. Use away or instant."
     },
     "command_failed": {
-      "message": "The controller refused the command: {error}"
+      "message": "The command wasn't confirmed: {error}"
     },
     "auth_failed": {
       "message": "The controller rejected the saved login. Log in again from the integration's page."

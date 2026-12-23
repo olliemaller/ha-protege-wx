@@ -874,6 +874,9 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         it, until REFUSALS_BEFORE_EMPTY refusals in a row make it empty."""
         try:
             result = await read
+            if last and not result:
+                # An empty or "FAIL" reply: records don't vanish all at once.
+                raise ProtegeCommandError("empty reply")
         except ProtegeCommandError as err:
             refusals = self.refusals[table] = self.refusals.get(table, 0) + 1
             _LOGGER.debug("Status read %s refused (%d in a row): %s", table, refusals, err)

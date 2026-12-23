@@ -2807,8 +2807,12 @@ async def test_user_flow_warns_when_area_status_is_refused(hass: HomeAssistant, 
     assert "Area status" in result["description_placeholders"]["missing"]
 
 
-async def test_one_refused_status_read_keeps_the_last_readings(hass: HomeAssistant, controller) -> None:
-    """A busy "command failed (8)" reply mustn't flip the areas to unavailable."""
+@pytest.mark.parametrize("refusal", ["Command failed (8)", "FAIL", ""])
+async def test_one_refused_status_read_keeps_the_last_readings(
+    hass: HomeAssistant, controller, refusal: str
+) -> None:
+    """A busy "command failed (8)", "FAIL" or empty reply mustn't flip the areas to unavailable."""
+    controller.refusal = refusal
     entry = _entry(controller)
     await _setup(hass, entry)
     coordinator = entry.runtime_data.coordinator
@@ -2828,7 +2832,11 @@ async def test_one_refused_status_read_keeps_the_last_readings(hass: HomeAssista
     assert _state(hass, ALARM) == "disarmed"
 
 
-async def test_refusals_in_a_row_make_the_table_empty(hass: HomeAssistant, controller) -> None:
+@pytest.mark.parametrize("refusal", ["Command failed (8)", "FAIL", ""])
+async def test_refusals_in_a_row_make_the_table_empty(
+    hass: HomeAssistant, controller, refusal: str
+) -> None:
+    controller.refusal = refusal
     entry = _entry(controller)
     await _setup(hass, entry)
     controller.refuse_status.add("GXT_AREAS_TBL")

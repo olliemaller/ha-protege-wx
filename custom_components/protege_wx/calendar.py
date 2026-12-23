@@ -69,7 +69,7 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         self._open: dict[str, dict[str, Any]] = {}
         # Per area: readings in a row whose status differs from the above.
         self._differs: dict[str, int] = {}
-        self._reading = coordinator.data
+        self._reading = coordinator.data.areas
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -105,9 +105,9 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
     @callback
     def _on_poll(self) -> None:
         """Called before the poll's own readings are in, so with the last ones."""
-        if self.coordinator.data is self._reading:
-            return  # the poll before this one failed
-        self._reading = self.coordinator.data
+        if self.coordinator.data.areas is self._reading:
+            return  # the last ones couldn't be read: these were kept from before
+        self._reading = self.coordinator.data.areas
         if self._reconcile(_READINGS_TO_DIFFER):
             self._save()
             self.async_write_ha_state()

@@ -2938,6 +2938,24 @@ async def test_calendar_leaves_a_disarm_the_log_is_about_to_name(
     assert "Sam Citizen" in period.description and "not in the log" not in period.description
 
 
+async def test_calendar_doesnt_count_a_refused_status_as_a_reading(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    """The last status is kept then, which is older than the log."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+
+    async def refused(*_args):
+        raise coord.ProtegeCommandError("busy")
+
+    monkeypatch.setattr(coord.ProtegeClient, "area_status", refused)
+    _arm(controller, 0, "Area Alarm Disarmed By User Jane Citizen")
+    for _ in range(coord.REFUSALS_BEFORE_EMPTY + 2):
+        await _refresh(hass, entry)
+        assert _state(hass, HISTORY) == "off"
+    assert len(await _calendar(hass)) == 1
+
+
 @pytest.mark.parametrize("change", ["renamed", "deleted"])
 async def test_calendar_ends_the_period_of_an_area_that_is_gone(
     hass: HomeAssistant, controller, monkeypatch, change: str

@@ -26,7 +26,7 @@
 
 ## Diagnostics and logs
 
-Download diagnostics from the integration's ⋮ menu. Passwords, PINs, serials and names in event lines are redacted. Attach it to a [bug report](https://github.com/olliemaller/ha-protege-wx/issues/new/choose).
+Download diagnostics from the integration's ⋮ menu. Passwords, PINs, serials and every name (people, areas, doors, inputs, outputs) are redacted; areas, doors and inputs keep their record numbers. An event line that names someone in an unusual way, such as a panic alarm, or that isn't recognised, keeps only its first word. Attach it to a [bug report](https://github.com/olliemaller/ha-protege-wx/issues/new/choose).
 
 Debug logging: the quickest way is **Settings > Devices & services > ICT Protege WX**, then **Enable debug logging** in the ⋮ menu. Reproduce the problem, then select **Disable debug logging** and your browser downloads the log. That covers both the integration and the `aioprotegewx` library that talks to the controller.
 

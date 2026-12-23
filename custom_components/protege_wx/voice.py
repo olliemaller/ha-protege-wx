@@ -97,7 +97,11 @@ def answer_ready(hass: HomeAssistant) -> str:
         for area in _area_entities(entry):
             status = coordinator.data.areas.get(area.rec_id)
             name = area.area.name
-            if status is not None and status.is_armed_or_arming:
+            # Readings kept from before a failed or refused read may be out of date.
+            stale = coordinator.poll_failures or coordinator.refusals.keys() & {"areas", "inputs"}
+            if stale or not area.available:
+                parts.append(f"I can't tell if the {name} is ready right now")
+            elif status is not None and status.is_armed_or_arming:
                 parts.append(f"The {name} is already armed")
             elif not coordinator.zones_known(area.rec_id, stay=False):
                 parts.append(f"I can't tell if the {name} is ready right now")

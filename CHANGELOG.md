@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Needs the next aioprotegewx release: raise the pin in `manifest.json` before releasing this.
+
+- Security: a command (unlock, disarm, arm...) is no longer sent a second time when the controller's reply is lost or can't be read, because it may already have run (aioprotegewx). You get an error instead; check the door or area before trying again.
 - Security: disarming an area now also stops its **Arm when ready**. Before, the wait carried on, so the area armed as soon as the last door closed behind whoever had just disarmed it. This covers the alarm panel, the all-areas panel, `protege_wx.disarm_all`, voice, notification buttons, Alarmo, and a disarm at a keypad, a reader or by a schedule. The wait ends as `cancelled`.
 - Security: a visitor unlock saves its re-lock before it unlocks the door. Before, if the controller unlocked the door but its reply was lost, or Home Assistant stopped at that moment, the door stayed unlocked with nothing to lock it. If the controller refuses the unlock, no re-lock is left behind.
 - Security: PIN guessing is limited properly. A right PIN no longer clears the count of wrong ones (anyone with a PIN of their own could keep guessing), and 20 wrong PINs in a day now lock too, however slowly they're tried. To keep a guesser from shutting the household out, a lockout now lasts at most an hour (it was up to a day) and the doubling starts afresh after a day without one.
@@ -10,6 +13,8 @@
 - Fixed: turning a door's **Hold open** switch off locks the door when its state isn't known, instead of doing nothing.
 - Fixed: one empty or `FAIL` reply to a status read made every area, zone or door unavailable for a moment. The last readings are now kept for up to two such replies in a row, as they already were for a "command failed" reply.
 - Fixed: old event-log lines could be sent to automations as if they had just happened: everything on the first page when the first read after a start came back empty, and whatever happened during an outage of more than 2 minutes when nothing newer followed. They're now kept as history (duress, panic and medical alarms are still always announced).
+- Fixed: "Can I arm?" answered from old readings while the controller was unreachable, so it could say the house was ready to arm when it wasn't. It now says it can't tell.
+- Privacy: diagnostics no longer contain the names of areas, doors, inputs and outputs, or the name of the person who raised a panic, medical or hold-up alarm. Records keep their numbers, and event lines that aren't recognised keep only their first word.
 - Changed: a command that fails now says "The command wasn't confirmed" with the reason, because with a lost reply the controller may have run it.
 
 ## 0.13.0

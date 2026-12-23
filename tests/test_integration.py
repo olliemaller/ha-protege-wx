@@ -5,6 +5,7 @@ import ssl
 
 import pytest
 from aiohttp.test_utils import TestServer
+from aioprotegewx import EventParser, ProtegeEvent
 from aioprotegewx import client as client_module
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
@@ -752,8 +753,34 @@ async def test_diagnostics_are_redacted(hass: HomeAssistant, controller) -> None
     assert "Jane Citizen" not in text and "secret" not in text and "Alex" not in text
     assert "00:1b:c2" not in text and diag["entry"]["data"]["mac"] == "**REDACTED**"
     assert diag["entry"]["options"]["users"] == "**REDACTED**"
-    assert redact_event_text("Door Gate Unlocked By Door Front Door") == "Door Gate Unlocked By Door Front Door"
-    assert redact_event_text("Area Alarm Armed By Home Assistant") == "Area Alarm Armed By Home Assistant"
+    for name in ("Front Door", "Gate", "Kitchen", "Master Bedroom", "Garage", "System Area"):
+        assert name not in text, name
+    assert [e["text"] for e in diag["recent_events"][-2:]] == [
+        "User **REDACTED** Entry Granted **REDACTED** Using User By **REDACTED**",
+        "Area **REDACTED** Disarmed By **REDACTED**",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "redacted"),
+    [
+        ("User Jane Citizen Panic Alarm", "User **REDACTED**"),
+        ("User Jane Citizen Medical Alarm Front Door", "User **REDACTED**"),
+        ("User Jane Citizen Hold Up Alarm", "User **REDACTED**"),
+        ("User Jane Citizen Duress Front Door", "User **REDACTED**"),
+        ("Operator Jane Citizen Logged On", "Operator **REDACTED**"),
+        ("User Jane Card Entry Denied Nursery Using Card", "User **REDACTED**"),  # a door added since
+        ("User Jane Card Exit Granted Gate Using Card", "User **REDACTED** Exit Granted **REDACTED** Using Card"),
+        ("Area Alarm Panic Alarm By User Jane Citizen", "Area **REDACTED** Panic **REDACTED** By **REDACTED**"),
+        ("Door Gate Unlocked By Door Front Door", "Door **REDACTED** Unlocked By Door **REDACTED**"),
+        ("Input Garage Door Opened", "Input **REDACTED** Opened"),  # not "Garage", which exists too
+        ("System Power Up", "System Power Up"),
+    ],
+)
+def test_diagnostics_redact_event_lines(line: str, redacted: str) -> None:
+    doors, inputs = ["Front Door", "Gate"], ["Garage", "Garage Door"]
+    parser = EventParser(["Alarm"], doors, inputs, [])
+    assert redact_event_text(parser.parse(ProtegeEvent(None, line)), {"Alarm", *doors, *inputs}) == redacted
 
 
 

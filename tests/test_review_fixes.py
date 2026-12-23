@@ -22,6 +22,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.protege_wx import coordinator as coord
+from custom_components.protege_wx import voice
 from custom_components.protege_wx.const import DOMAIN, EVENT_LOG
 from custom_components.protege_wx.users import make_user
 
@@ -631,3 +632,24 @@ async def test_events_after_an_outage_allow_for_the_controllers_clock(
     controller.log("Area Alarm Armed By User Jane Citizen")
     await _refresh(hass, entry)
     assert [e.data["type"] for e in events] == ["armed"]
+
+
+# ── safety fixes: voice ─────────────────────────────────────────────────────
+
+
+async def test_voice_does_not_say_ready_from_old_readings(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    assert voice.answer_ready(hass) == "Yes, the Alarm is ready to arm."
+    unsure = "I can't tell if the Alarm is ready right now."
+    controller.open_input(5)
+    controller.offline = True
+    for _ in range(coord.TOLERATED_POLL_FAILURES + 2):  # from the first failure, not only once unavailable
+        await _refresh(hass, entry)
+        assert voice.answer_ready(hass) == unsure
+    controller.offline = False
+    await _refresh(hass, entry)
+    assert voice.answer_ready(hass).startswith("Not yet: Up Passage is open")
+    controller.refuse_status.add("GXT_INPUTS_TBL")
+    await _refresh(hass, entry)
+    assert voice.answer_ready(hass) == unsure

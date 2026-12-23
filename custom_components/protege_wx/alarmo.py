@@ -203,6 +203,8 @@ class AlarmoSync:
             self.entry.async_create_task(
                 self.hass, self._to_protege(new_target), "protege_wx alarmo sync"
             )
+        elif new_target == "disarmed":
+            area.cancel_arm_when_ready()
 
     async def _to_alarmo(self, target: str) -> None:
         context = Context()

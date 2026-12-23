@@ -3,15 +3,19 @@ an optional PIN for unlocking, poll tolerance and the per-entry PIN guard."""
 from __future__ import annotations
 
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from aioprotegewx import ProtegeConnectionError
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
 
 from custom_components.protege_wx.const import DOMAIN
 from custom_components.protege_wx.users import make_user
@@ -21,6 +25,7 @@ from .test_integration import (  # noqa: F401 - fixtures
     ALARM,
     _door_commands,
     _entry,
+    _refresh,
     _setup,
     _state,
     controller,
@@ -304,3 +309,88 @@ async def test_parallel_wrong_pins_cant_slip_past_the_lockout(hass: HomeAssistan
     assert results.count("invalid_code") == 5
     assert results.count("pin_locked_out") == 7
     assert coordinator.pin_guard.lockouts == 1
+
+
+# ── safety fixes: arm when ready and disarming ──────────────────────────────
+
+
+async def _start_waiting(hass: HomeAssistant, controller, **options) -> MockConfigEntry:
+    """An area waiting for a zone to close before it arms."""
+    entry = _entry(controller, **options)
+    await _setup(hass, entry)
+    controller.open_input(5)  # Up Passage: armed in every mode
+    await _refresh(hass, entry)
+    code = {"code": "1234"} if options.get("users") else {}
+    await hass.services.async_call(DOMAIN, "arm_when_ready", {"entity_id": ALARM, **code}, blocking=True)
+    assert entry.runtime_data.arm_when_ready.waiting(16)
+    return entry
+
+
+async def _close_and_check_not_armed(hass: HomeAssistant, controller, entry) -> None:
+    controller.state.inputs[5][0] = 0
+    await _refresh(hass, entry)
+    await hass.async_block_till_done()
+    assert not entry.runtime_data.arm_when_ready.waiting(16)
+    assert _state(hass, ALARM) == "disarmed"
+    assert not [c for c in controller.state.commands if "Command=3" in c]
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "target"),
+    [
+        ("alarm_control_panel", "alarm_disarm", ALARM),  # also voice, HomeKit and notifications
+        (DOMAIN, "disarm_all", ALARM),
+        ("alarm_control_panel", "alarm_disarm", "alarm_control_panel.protege_wx_controller_all_areas"),
+    ],
+)
+async def test_disarming_stops_arm_when_ready(
+    hass: HomeAssistant, no_details, domain: str, service: str, target: str  # noqa: F811
+) -> None:
+    controller = no_details
+    entry = await _start_waiting(hass, controller, users=[make_user("Alex", "1234")])
+    with pytest.raises(ServiceValidationError):  # a wrong PIN stops nothing
+        await hass.services.async_call(domain, service, {"entity_id": target, "code": "0000"}, blocking=True)
+    assert entry.runtime_data.arm_when_ready.waiting(16)
+    await hass.services.async_call(domain, service, {"entity_id": target, "code": "1234"}, blocking=True)
+    await _close_and_check_not_armed(hass, controller, entry)
+
+
+async def test_a_failed_disarm_still_stops_arm_when_ready(hass: HomeAssistant, controller) -> None:
+    entry = await _start_waiting(hass, controller)
+    with (
+        patch.object(entry.runtime_data.client, "disarm_area", AsyncMock(side_effect=ProtegeConnectionError("x"))),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call("alarm_control_panel", "alarm_disarm", {"entity_id": ALARM}, blocking=True)
+    await _close_and_check_not_armed(hass, controller, entry)
+
+
+async def test_a_keypad_disarm_stops_arm_when_ready(hass: HomeAssistant, controller) -> None:
+    entry = await _start_waiting(hass, controller)
+    results = async_capture_events(hass, "protege_wx_arm_when_ready")
+    # Home Assistant's own line may belong to a disarm from before the wait.
+    controller.log("Area Alarm Disarmed By Home Assistant")
+    await _refresh(hass, entry)
+    assert entry.runtime_data.arm_when_ready.waiting(16)
+    # Read in the same poll as the zone closing: the disarm still wins.
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    await _close_and_check_not_armed(hass, controller, entry)
+    assert [r.data["result"] for r in results] == ["cancelled"]
+
+
+async def test_an_alarmo_disarm_stops_arm_when_ready(hass: HomeAssistant, controller) -> None:
+    hass.states.async_set("alarm_control_panel.alarmo", "disarmed")
+    entry = await _start_waiting(
+        hass, controller, alarmo_entity="alarm_control_panel.alarmo", alarmo_area="16"
+    )
+    await entry.runtime_data.areas[16].async_sync_to("disarmed")
+    assert not entry.runtime_data.arm_when_ready.waiting(16)
+    await hass.services.async_call(DOMAIN, "arm_when_ready", {"entity_id": ALARM}, blocking=True)
+    # Armed in Alarmo only (still disarmed on the controller), then disarmed there.
+    with patch.object(entry.runtime_data.areas[16], "async_sync_to", AsyncMock()):
+        hass.states.async_set("alarm_control_panel.alarmo", "armed_away")
+        await hass.async_block_till_done()
+    assert entry.runtime_data.arm_when_ready.waiting(16)
+    hass.states.async_set("alarm_control_panel.alarmo", "disarmed")
+    await hass.async_block_till_done()
+    await _close_and_check_not_armed(hass, controller, entry)

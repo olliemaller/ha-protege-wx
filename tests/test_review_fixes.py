@@ -669,7 +669,7 @@ async def test_a_relock_that_comes_due_leaves_a_new_visit_alone(hass: HomeAssist
 HOLD_OPEN = "switch.front_door_hold_open"
 
 
-async def _door_on_a_schedule(hass: HomeAssistant, controller) -> MockConfigEntry:
+async def _door_on_a_schedule(hass: HomeAssistant, controller, **inputs: str) -> MockConfigEntry:
     """The door schedule blueprint, with the schedule on and the door held open."""
     entry = _entry(controller)
     await _setup(hass, entry)
@@ -683,7 +683,7 @@ async def _door_on_a_schedule(hass: HomeAssistant, controller) -> MockConfigEntr
         hass,
         "automation",
         {"automation": {"id": "x", "use_blueprint": {"path": f"protege_wx/{name}", "input": {
-            "schedule": "schedule.office_hours", "hold_open": HOLD_OPEN,
+            "schedule": "schedule.office_hours", "hold_open": HOLD_OPEN, **inputs,
         }}}},
     )
     await hass.async_block_till_done()
@@ -747,6 +747,77 @@ async def test_door_schedule_leaves_a_running_visitor_unlock_alone_when_back(
     assert _door_commands(controller) == [2, 0, 2]
     await _tick(hass, 31 * 60)
     assert _door_commands(controller) == [2, 0, 2, 0]
+
+
+async def _back_online(hass: HomeAssistant, controller, entry, first: str) -> None:
+    """The controller answers again; ``first`` is written just before every other entity."""
+    listeners = entry.runtime_data.coordinator._listeners
+    ordered = sorted(
+        listeners.items(),
+        key=lambda item: getattr(getattr(item[1][0], "__self__", None), "entity_id", None) != first,
+    )
+    assert ordered[0][1][0].__self__.entity_id == first
+    listeners.clear()
+    listeners.update(ordered)
+    controller.offline = False
+    await _refresh(hass, entry)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("first", [HOLD_OPEN, ALARM])
+async def test_door_schedule_with_an_area_keeps_the_door_open_when_back(
+    hass: HomeAssistant, controller, first: str
+) -> None:
+    entry = await _door_on_a_schedule(hass, controller, alarm_panel=ALARM)
+    await _go_offline(hass, controller, entry)
+    await _back_online(hass, controller, entry, first)
+    assert _door_commands(controller) == [2]
+    assert _state(hass, HOLD_OPEN) == "on"
+
+
+@pytest.mark.parametrize("first", [HOLD_OPEN, ALARM])
+async def test_door_schedule_with_an_area_leaves_a_visitor_unlock_alone_when_back(
+    hass: HomeAssistant, controller, first: str
+) -> None:
+    entry = await _door_on_a_schedule(hass, controller, alarm_panel=ALARM)
+    hass.states.async_set("schedule.office_hours", "off")
+    await hass.async_block_till_done()
+    await _visit(hass, 30)
+    await _go_offline(hass, controller, entry)
+    await _back_online(hass, controller, entry, first)
+    assert _door_commands(controller) == [2, 0, 2]
+    await _tick(hass, 31 * 60)
+    assert _door_commands(controller) == [2, 0, 2, 0]
+
+
+@pytest.mark.parametrize("first", [HOLD_OPEN, ALARM])
+async def test_door_schedule_with_an_area_that_ends_while_offline_locks_when_back(
+    hass: HomeAssistant, controller, first: str
+) -> None:
+    entry = await _door_on_a_schedule(hass, controller, alarm_panel=ALARM)
+    await _go_offline(hass, controller, entry)
+    hass.states.async_set("schedule.office_hours", "off")
+    await hass.async_block_till_done()
+    await _back_online(hass, controller, entry, first)
+    # Older Home Assistant versions run both triggers, so the lock may be sent twice.
+    assert _door_commands(controller) in ([2, 0], [2, 0, 0])
+    assert _state(hass, HOLD_OPEN) == "off"
+
+
+async def test_door_schedule_stops_trying_to_lock_once_a_visitor_unlocks(
+    hass: HomeAssistant, controller
+) -> None:
+    entry = await _door_on_a_schedule(hass, controller)
+    with patch.object(entry.runtime_data.client, "lock_door", side_effect=_broken) as lock:
+        hass.states.async_set("schedule.office_hours", "off")
+        while not lock.called:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)  # async_block_till_done would sit out the 30 s
+    await _visit(hass, 30)
+    await _tick(hass, 31)
+    assert _door_commands(controller) == [2, 2]
+    await _tick(hass, 31 * 60)
+    assert _door_commands(controller) == [2, 2, 0]
 
 
 # ── safety fixes: old events ────────────────────────────────────────────────

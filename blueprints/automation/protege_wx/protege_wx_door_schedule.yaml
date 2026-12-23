@@ -49,12 +49,16 @@ triggers:
     event: start
   - trigger: state
     entity_id: !input alarm_panel
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
   # The controller is back: nothing could be locked while it was away.
   - trigger: state
+    entity_id: !input alarm_panel
+    from: [unavailable, unknown]
+    id: back
+  - trigger: state
     entity_id: !input hold_open
-    from:
-      - unavailable
-      - unknown
+    from: [unavailable, unknown]
     id: back
 
 variables:
@@ -66,9 +70,12 @@ variables:
     {{ is_state(schedule_entity, 'on') and (panel == '' or is_state(panel, 'disarmed')) }}
 
 # Coming back only ever locks: someone may have locked the door on purpose. A
-# visitor unlock that's still running locks the door itself.
+# visitor unlock that's still running locks the door itself. The switch and the
+# area come back one after the other: whichever is second decides.
 conditions: >-
   {{ trigger.id != 'back' or not (should_be_open
+     or states(hold_open) in ['unavailable', 'unknown']
+     or (panel != '' and states(panel) in ['unavailable', 'unknown'])
      or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) > now()) }}
 
 actions:
@@ -78,7 +85,8 @@ actions:
         target:
           entity_id: !input hold_open
     else:
-      # Until it's off (or unavailable: then "back" above takes over).
+      # Until it's off (or unavailable: then "back" above takes over), or a new
+      # visitor unlock is running, which locks the door itself.
       - repeat:
           sequence:
             - action: switch.turn_off
@@ -88,4 +96,6 @@ actions:
             - if: "{{ is_state(hold_open, 'on') }}"
               then:
                 - delay: 30
-          until: "{{ not is_state(hold_open, 'on') }}"
+          until: >-
+            {{ not is_state(hold_open, 'on')
+               or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) > now() }}

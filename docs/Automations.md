@@ -67,6 +67,8 @@ actions:
 | `protege_wx_emergency` | A duress, panic or medical alarm: `type`, `area`, `by`, `text`, `replayed` |
 | `protege_wx_arm_when_ready` | An [Arm when ready](Arm-when-ready.md#results) wait finished |
 
+If Home Assistant restarts or the integration reloads within 10 minutes of an alarm, that alarm (even one still going) is announced again, with `replayed: true`. The events entities (such as `event.front_door_events`) don't carry `replayed`, so use the bus event if your automation needs to tell.
+
 ## Notifications blueprint
 
 [![Import the blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Folliemaller%2Fha-protege-wx%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fprotege_wx%2Fprotege_wx_notifications.yaml)
@@ -93,6 +95,6 @@ Arms away a few minutes after everyone has left, and optionally at bedtime when 
 
 [![Import the blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Folliemaller%2Fha-protege-wx%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fprotege_wx%2Fprotege_wx_door_schedule.yaml)
 
-Keeps a door unlocked (its **Hold open** switch) while a Home Assistant schedule helper is on, optionally only while an area is disarmed, and locks it when the schedule ends. If the door can't be locked then, it tries again every 30 seconds, or as soon as the controller is back. Coming back outside the schedule also locks a door someone held open by hand, but not one with a visitor unlock still running, which locks it when the visitor's time is up. A controller coming back never unlocks the door by itself, unless you've picked an area and that area is disarmed.
+Keeps a door unlocked (its **Hold open** switch) while a Home Assistant schedule helper is on, optionally only while an area is disarmed, and locks it when the schedule ends. If the door can't be locked then, it tries again every 30 seconds (unless a visitor unlock starts meanwhile), or as soon as the controller is back. Coming back outside the schedule also locks a door someone held open by hand, but not one with a visitor unlock still running, which locks it when the visitor's time is up. A controller coming back never unlocks the door by itself.
 
 Import the blueprint again to get a newer version; updating the integration doesn't update it.

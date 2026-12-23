@@ -120,16 +120,24 @@ ARM_UNCONFIRMED = "unconfirmed"
 
 class PinGuard:
     """Slows down PIN guessing: after ``MAX_FAILURES`` wrong PINs within
-    ``WINDOW`` seconds, every PIN is refused for ``LOCKOUT`` seconds, doubling
-    with each lockout up to ``MAX_LOCKOUT``. A right PIN starts afresh.
+    ``WINDOW`` seconds, or ``DAY_FAILURES`` within a day, every PIN is refused
+    for ``LOCKOUT`` seconds, doubling with each lockout up to ``MAX_LOCKOUT``. A
+    day without a lockout starts afresh.
+
+    A right PIN forgives nothing, or anyone with a PIN of their own could guess
+    the others' without limit. ``MAX_LOCKOUT`` is short, so that neither a
+    guesser nor a child with a tablet shuts the household out for long; it still
+    leaves a guesser only about 40 tries a day.
 
     Kept in a Store (wall-clock times), so a restart doesn't reset it.
     """
 
     MAX_FAILURES = 5
     WINDOW = 300.0
-    LOCKOUT = 300.0
-    MAX_LOCKOUT = 86400.0
+    DAY_FAILURES = 20
+    DAY = 86400.0
+    LOCKOUT = 300.0  # not less than WINDOW, whose failures would lock again
+    MAX_LOCKOUT = 3600.0
 
     def __init__(
         self, store: Store[dict[str, Any]] | None = None, saved: dict[str, Any] | None = None
@@ -138,7 +146,7 @@ class PinGuard:
         self.store = store
         self._failures: deque[float] = deque(float(t) for t in saved.get("failures", []))
         self._locked_until = float(saved.get("locked_until", 0.0))
-        self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a right PIN
+        self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a day's gap
         self.lock = asyncio.Lock()
 
     def _data(self) -> dict[str, Any]:
@@ -166,23 +174,19 @@ class PinGuard:
     def record_failure(self) -> float | None:
         """Count a wrong PIN. Returns the lockout in seconds if this started one."""
         now = time.time()
+        if now - self._locked_until > self.DAY:
+            self.lockouts = 0
         self._failures.append(now)
-        while self._failures and now - self._failures[0] > self.WINDOW:
+        while now - self._failures[0] > self.DAY:
             self._failures.popleft()
+        recent = sum(now - when < self.WINDOW for when in self._failures)
         lockout = None
-        if len(self._failures) >= self.MAX_FAILURES:
+        if recent >= self.MAX_FAILURES or len(self._failures) >= self.DAY_FAILURES:
             lockout = min(self.MAX_LOCKOUT, self.LOCKOUT * 2**self.lockouts)
             self._locked_until = now + lockout
             self.lockouts += 1
-            self._failures.clear()
         self._save()
         return lockout
-
-    def record_success(self) -> None:
-        if self._failures or self.lockouts:
-            self._failures.clear()
-            self.lockouts = 0
-            self._save()
 
 
 def _pin_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -565,28 +569,25 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         async with self.pin_guard.lock:
             self.pin_guard.check_allowed()
             result = await self.hass.async_add_executor_job(self.codes.check, code, action)
-            if result.reason == "invalid_code":
-                if lockout := self.pin_guard.record_failure():
-                    persistent_notification.async_create(
-                        self.hass,
-                        f"{PinGuard.MAX_FAILURES} wrong PINs in a row, so every Home Assistant PIN "
-                        f"for this controller is blocked for {int(lockout // 60)} minutes. Each "
-                        "lockout in a row doubles. If that wasn't someone you know, check who can "
-                        "reach your dashboards.",
-                        title="Protege WX PINs locked",
-                        notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
-                    )
-            elif result.allowed and result.user is not None:
-                # Only a PIN that was let through: a disabled, expired or
-                # out-of-schedule user's PIN mustn't reset the count.
-                self.pin_guard.record_success()
-        if not result.allowed:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key=result.reason or "invalid_code",
-                translation_placeholders={"user": result.user or ""},
-            )
-        return result.user
+            if result.allowed:
+                return result.user
+            if result.reason == "no_code":
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_code")
+            # A disabled, expired, out-of-schedule or not permitted user's PIN
+            # counts and answers like a wrong one, so a guesser can't tell that
+            # it's real, or whose it is. The reason is only in Home Assistant's log.
+            _LOGGER.info("A PIN was refused: %s", result.reason)
+            if lockout := self.pin_guard.record_failure():
+                persistent_notification.async_create(
+                    self.hass,
+                    "Too many wrong PINs, so every Home Assistant PIN for this controller is "
+                    f"blocked for {int(lockout // 60)} minutes. Each lockout within a day of the "
+                    "last one doubles, up to an hour. The controller's own keypads still work. If "
+                    "that wasn't someone you know, check who can reach your dashboards.",
+                    title="Protege WX PINs locked",
+                    notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
+                )
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_code")
 
     @property
     def unlock_needs_code(self) -> bool:

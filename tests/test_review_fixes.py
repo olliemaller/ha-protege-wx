@@ -17,6 +17,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
+from custom_components.protege_wx import coordinator as coord
 from custom_components.protege_wx.const import DOMAIN
 from custom_components.protege_wx.users import make_user
 
@@ -149,7 +150,7 @@ async def test_unlock_pin_when_turned_on(hass: HomeAssistant, controller) -> Non
     await _setup(hass, entry)
     assert hass.states.get(LOCK).attributes["code_format"] == r"^\d*$"
     for data, reason in (({}, "no_code"), ({"code": "0000"}, "invalid_code"),
-                         ({"code": "5555"}, "not_permitted")):
+                         ({"code": "5555"}, "invalid_code")):
         with pytest.raises(ServiceValidationError) as err:
             await hass.services.async_call("lock", "unlock", {"entity_id": LOCK, **data}, blocking=True)
         assert err.value.translation_key == reason
@@ -267,19 +268,20 @@ async def test_failed_to_arm_notification_is_per_entry(hass: HomeAssistant, cont
     assert f"{DOMAIN}_failed_to_arm_{entry.entry_id}_Alarm" in ids
 
 
-async def test_a_refused_but_known_pin_does_not_reset_the_count(hass: HomeAssistant, controller) -> None:
+async def test_a_refused_but_known_pin_counts_and_answers_like_a_wrong_one(hass: HomeAssistant, controller) -> None:
     from custom_components.protege_wx.const import USER_ENABLED
 
     cleaner = {**make_user("Cleaner", "2468"), USER_ENABLED: False}
     entry = _entry(controller, users=[make_user("Alex", "1234"), cleaner])
     await _setup(hass, entry)
     for _ in range(2):
-        await _wrong_pins(hass, 2)
+        await _wrong_pins(hass, 1)
         with pytest.raises(ServiceValidationError) as err:  # known PIN, but disabled
             await hass.services.async_call(
                 "alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "2468"}, blocking=True
             )
-        assert err.value.translation_key == "user_disabled"
+        assert err.value.translation_key == "invalid_code"
+        assert "Cleaner" not in f"{err.value} {err.value.translation_placeholders}"
     await _wrong_pins(hass, 1)  # the 5th wrong PIN
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
@@ -447,3 +449,35 @@ async def test_a_refused_visitor_unlock_leaves_no_relock(hass: HomeAssistant, co
     assert visitors.until == {0: until}
     await _tick(hass, 125)
     assert _door_commands(controller) == [2, 0]
+
+
+# ── safety fixes: PIN guessing ──────────────────────────────────────────────
+
+
+async def test_a_right_pin_does_not_clear_the_wrong_ones(hass: HomeAssistant, controller) -> None:
+    """Someone with a PIN of their own mustn't get endless guesses at the others."""
+    entry = _entry(controller, users=[make_user("Alex", "1234")])
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data.coordinator
+    await _wrong_pins(hass, 4)
+    assert await coordinator.async_authorise("1234", "disarm") == "Alex"
+    await _wrong_pins(hass, 1)
+    with pytest.raises(ServiceValidationError) as err:
+        await coordinator.async_authorise("1234", "disarm")
+    assert err.value.translation_key == "pin_locked_out"
+
+
+def test_slow_pin_guessing_locks_too() -> None:
+    guard = coord.PinGuard()
+    now, tries = 1000.0, 0
+    for _ in range(24 * 60):  # a guess whenever one's allowed, never 5 in 5 minutes
+        now += 80
+        with patch.object(coord.time, "time", return_value=now):
+            try:
+                guard.check_allowed()
+            except ServiceValidationError:
+                continue
+            guard.record_failure()
+            tries += 1
+    assert tries < 60  # was every one of the 1440
+    assert tries >= guard.DAY_FAILURES

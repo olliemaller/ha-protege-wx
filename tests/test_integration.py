@@ -537,7 +537,7 @@ async def test_user_pins(hass: HomeAssistant, controller) -> None:
     assert hass.states.get(ALARM).attributes["changed_by"] == "Cleaner"
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call("alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "5555"}, blocking=True)
-    assert err.value.translation_key == "not_permitted"
+    assert err.value.translation_key == "invalid_code"
     await hass.services.async_call("alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "1234"}, blocking=True)
     assert _state(hass, ALARM) == "disarmed"
     assert hass.states.get(ALARM).attributes["changed_by"] == "Alex"
@@ -2523,7 +2523,7 @@ async def test_turning_a_pin_off_and_on(hass: HomeAssistant, controller) -> None
         await hass.services.async_call(
             "alarm_control_panel", "alarm_arm_away", {"entity_id": ALARM, "code": "5555"}, blocking=True
         )
-    assert err.value.translation_key == "user_disabled"
+    assert err.value.translation_key == "invalid_code"
     await hass.services.async_call(
         "alarm_control_panel", "alarm_arm_away", {"entity_id": ALARM, "code": "1234"}, blocking=True
     )

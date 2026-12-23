@@ -1534,6 +1534,57 @@ async def test_person_last_seen(hass: HomeAssistant, controller) -> None:
     assert hass.states.get(entity_id).attributes["door"] == "Front Door"
 
 
+def _last_seen(hass: HomeAssistant, name: str):
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.protege_wx.sensor import person_slug
+
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"A1B2C3D4_person_0_{person_slug(name)}"
+    )
+    return entity_id and dt_util.parse_datetime(_state(hass, entity_id))
+
+
+@pytest.mark.parametrize("missed_by", ["outage", "restart"])
+async def test_last_seen_catches_up(hass: HomeAssistant, controller, missed_by: str) -> None:
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 60)
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    badged = dt_util.as_utc(controller.clock.replace(tzinfo=dt_util.get_default_time_zone()))
+    controller.log("User Jane Citizen Entry Denied Gate Using User By Pin")
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    if missed_by == "outage":
+        await _refresh(hass, entry)
+    for _ in range(2):  # the same page read again changes nothing
+        if missed_by == "restart":
+            await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+        assert _last_seen(hass, "Jane Citizen") == badged
+
+
+async def test_last_seen_is_when_the_door_was_used(hass: HomeAssistant, controller) -> None:
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 1.8)  # read almost two minutes late, so still news
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    badged = dt_util.as_utc(controller.clock.replace(tzinfo=dt_util.get_default_time_zone()))
+    await _refresh(hass, entry)
+    assert _last_seen(hass, "Jane Citizen") == badged
+    # An hour out (summer time, say): the line has only just arrived.
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    controller.clock += coord.timedelta(hours=1)
+    controller.log("User Sam Citizen Entry Granted Front Door Using User By Pin")
+    await _refresh(hass, entry)
+    assert abs((dt_util.utcnow() - _last_seen(hass, "Sam Citizen")).total_seconds()) < 30
+
+
 async def test_clock_drift_issue(hass: HomeAssistant, controller) -> None:
     from datetime import timedelta
 

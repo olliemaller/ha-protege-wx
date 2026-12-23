@@ -14,7 +14,7 @@
 | **Arm when ready switch won't turn on** | Arming needs a PIN. Use the alarm card's button or the `protege_wx.arm_when_ready` action with a `code`. |
 | **Alarm card shows "Configuration error"** | Update to the latest version, restart Home Assistant, then refresh the browser or app (in the Companion app: **Settings > Reset frontend cache**). |
 | **No triggers in the automation editor** | They need Home Assistant 2026.10 or later. On older versions, use the [event entities](Automations.md#event-entities). |
-| **No "Last seen" sensor for someone** | It's created the first time that person uses a card or PIN at a door after the integration is running. Entries read while Home Assistant was restarting don't count. |
+| **No "Last seen" sensor for someone** | It's created the first time that person uses a card or PIN at a door. After a restart, only the newest page of the controller's log is read, so an older entry doesn't count. |
 | **Something seems stuck** | Check the **Connection** sensor on the controller device: it shows whether the link is up, reconnecting or backing off to protect the controller. |
 
 ## Known limitations

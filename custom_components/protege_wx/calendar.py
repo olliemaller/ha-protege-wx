@@ -169,11 +169,13 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
             return False
         area, when = parsed.subject or "Controller", _when(parsed)
         for item in [*self._entries, *self._open.values()]:
-            if (
-                item["area"] == area
-                and when.isoformat() in (item["start"], item.get("end"))
-                and parsed.event.text in item["description"].split("\n")
-            ):
+            if item["area"] != area:
+                continue
+            if when.isoformat() in (item["start"], item.get("end")) and parsed.event.text in item["description"].split("\n"):
+                return False
+            # Older than a period that's over (an alarm's entry isn't one): so is this.
+            over = "end" in item and item["summary"].startswith(f"{area} armed")
+            if parsed.event_type == "armed" and over and when < datetime.fromisoformat(item["end"]):
                 return False
         started = self._open.get(area)
         if started and when < datetime.fromisoformat(started["start"]) and (

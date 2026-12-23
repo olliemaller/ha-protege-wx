@@ -2984,6 +2984,36 @@ async def test_calendar_shows_an_arming_that_left_the_log(hass: HomeAssistant, c
     assert period.start.replace(tzinfo=None) == controller.clock
 
 
+async def test_calendar_doesnt_reopen_a_period_older_than_a_finished_one(
+    hass: HomeAssistant, controller, hass_storage
+) -> None:
+    """0.13.0 kept only the last of two armings in a row; both may still be in the log."""
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    zone = dt_util.get_default_time_zone()
+    controller.state.events.clear()
+    _at(controller, 600)
+    controller.log("Area Alarm Stay Armed By User Jane Citizen")
+    _at(controller, 540)
+    armed = "Area Alarm Armed By User Jane Citizen"
+    controller.log(armed)
+    start = controller.clock.replace(tzinfo=zone).isoformat()
+    _at(controller, 60)
+    disarmed = "Area Alarm Disarmed By User Jane Citizen"
+    controller.log(disarmed)
+    end = controller.clock.replace(tzinfo=zone).isoformat()
+    key = f"{DOMAIN}.{entry.entry_id}.alarm_history"
+    period = {
+        "start": start, "end": end, "summary": "Alarm armed away by Jane Citizen",
+        "description": f"{armed}\n{disarmed}", "area": "Alarm",
+    }
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": {"entries": [period], "open": {}}}
+    await _setup(hass, entry)
+    (only,) = await _calendar(hass)
+    assert only.end.isoformat() == end
+
+
 async def test_calendar_reads_a_line_only_once(hass: HomeAssistant, controller) -> None:
     entry = _entry(controller)
     controller.state.events.clear()

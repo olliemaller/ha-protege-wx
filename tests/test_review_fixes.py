@@ -23,6 +23,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.protege_wx import coordinator as coord
 from custom_components.protege_wx import voice
+from custom_components.protege_wx.alarm_control_panel import ProtegeArea
 from custom_components.protege_wx.const import DOMAIN, EVENT_LOG
 from custom_components.protege_wx.users import make_user
 
@@ -802,6 +803,24 @@ async def test_door_schedule_with_an_area_that_ends_while_offline_locks_when_bac
     # Older Home Assistant versions run both triggers, so the lock may be sent twice.
     assert _door_commands(controller) in ([2, 0], [2, 0, 0])
     assert _state(hass, HOLD_OPEN) == "off"
+
+
+@pytest.mark.parametrize("visitor", [False, True])
+async def test_door_schedule_that_ends_while_offline_locks_when_the_area_never_returns(
+    hass: HomeAssistant, controller, visitor: bool
+) -> None:
+    entry = await _door_on_a_schedule(hass, controller, alarm_panel=ALARM)
+    if visitor:
+        await _visit(hass, 30)
+    await _go_offline(hass, controller, entry)
+    hass.states.async_set("schedule.office_hours", "off")
+    await hass.async_block_till_done()
+    before = _door_commands(controller)
+    with patch.object(ProtegeArea, "available", False):
+        await _back_online(hass, controller, entry, HOLD_OPEN)
+        assert _state(hass, ALARM) == "unavailable"
+        assert _door_commands(controller) == before + ([] if visitor else [0])
+        assert _state(hass, HOLD_OPEN) == ("on" if visitor else "off")
 
 
 async def test_door_schedule_stops_trying_to_lock_once_a_visitor_unlocks(

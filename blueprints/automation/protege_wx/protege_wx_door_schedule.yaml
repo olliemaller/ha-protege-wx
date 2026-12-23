@@ -72,10 +72,11 @@ variables:
 # Coming back only ever locks: someone may have locked the door on purpose. A
 # visitor unlock that's still running locks the door itself. The switch and the
 # area come back one after the other: whichever is second decides.
+# Outside the schedule the area doesn't matter, so a missing one can't stop the lock.
 conditions: >-
   {{ trigger.id != 'back' or not (should_be_open
      or states(hold_open) in ['unavailable', 'unknown']
-     or (panel != '' and states(panel) in ['unavailable', 'unknown'])
+     or (panel != '' and is_state(schedule_entity, 'on') and states(panel) in ['unavailable', 'unknown'])
      or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) > now()) }}
 
 actions:

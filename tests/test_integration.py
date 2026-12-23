@@ -22,6 +22,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
@@ -3087,6 +3088,34 @@ async def test_calendar_doesnt_credit_an_old_line_to_todays_user(
     await _refresh(hass, entry)
     (failure,) = await _calendar(hass)
     assert failure.summary == "Failed to arm: Alarm by Home Assistant"
+
+
+_STORE_REMOVE = Store.async_remove  # hass_storage's own doesn't drop a waiting save
+
+
+async def test_removal_leaves_no_names_behind(
+    hass: HomeAssistant, controller, hass_storage, monkeypatch
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    async def remove(store: Store) -> None:
+        await _STORE_REMOVE(store)
+        hass_storage.pop(store.key, None)
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    await _refresh(hass, entry)
+    with monkeypatch.context() as patched:
+        patched.setattr(Store, "async_remove", remove)
+        await hass.config_entries.async_remove(entry.entry_id)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))  # any save still waiting
+    await hass.async_block_till_done()
+    assert not [key for key in hass_storage if key.endswith((".people", ".alarm_history"))]
 
 
 def test_all_areas_state() -> None:

@@ -481,16 +481,19 @@ async def async_remove_config_entry_device(
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> None:
-    """Delete what's stored for the entry: people's last-seen history, and
-    the login guards, PIN guard and health tracker kept across reloads."""
+    """Delete what's stored for the entry: people's last-seen and the alarm
+    history, and the login guards, PIN guard and health tracker kept across reloads."""
     from homeassistant.helpers.storage import Store
 
     await async_remove_pin_guard(hass, entry.entry_id)
     entry_health(hass, entry.entry_id).clear_all()  # not unloaded if setup never worked
     data: dict[Any, Any] = hass.data.get(DOMAIN, {})
+    # The store in use, if any: removing it also drops a save still waiting.
+    people, _ = data.get(("people", entry.entry_id)) or (Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.people"), None)
     for key in [k for k in data if isinstance(k, tuple) and entry.entry_id in k]:
         data.pop(key)
-    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.people").async_remove()
+    await people.async_remove()
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.alarm_history").async_remove()
     await async_hand_over_visitors(hass, entry)
     await async_sync_alarmo_sensors(hass, entry, wanted_on=False)  # take our zones out of Alarmo
     from homeassistant.helpers import issue_registry as ir

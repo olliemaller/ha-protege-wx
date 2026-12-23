@@ -26,6 +26,8 @@ Needs the next aioprotegewx release: raise the pin in `manifest.json` before rel
 - Fixed: the alarm history calendar lost what was added in the last 5 seconds before a reload of the integration.
 - Fixed: the alarm history calendar now follows the areas' live status whenever the log has a gap (a long outage, a page that couldn't be read, the controller's clock set back). An area found disarmed ends its period, one found armed starts one, and the period of a renamed or deleted area ends. The entry says when a time is only when Home Assistant noticed.
 - Fixed: a person's **last seen** missed badge-ins from while Home Assistant was restarting or the controller was unreachable, and showed when the line was read instead of when the door was used.
+- Privacy: removing the integration now deletes the alarm history calendar's file, and the file of who was last seen no longer comes back a few seconds after.
+- **Check your automations:** after a restart or an outage, **last seen** and the alarm history calendar can now change well after the fact. An automation that greets, unlocks or disarms should use the door's event entity, which only gets news, or check that the time in **last seen** is recent.
 
 ## 0.13.0
 

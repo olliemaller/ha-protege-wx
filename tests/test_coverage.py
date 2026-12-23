@@ -430,7 +430,7 @@ async def test_removing_the_entry_deletes_its_storage(hass: HomeAssistant, contr
         hass, DOMAIN, f"{ISSUE_EMERGENCY}_{entry.entry_id}", is_fixable=False,
         severity=ir.IssueSeverity.ERROR, translation_key="emergency",
     )
-    hass.data[DOMAIN][("people", entry.entry_id)] = (0, {})
+    assert ("people", entry.entry_id) in hass.data[DOMAIN]
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert ("people", entry.entry_id) not in hass.data.get(DOMAIN, {})

@@ -2868,8 +2868,109 @@ async def test_calendar_ends_a_period_whose_disarm_left_the_log(hass: HomeAssist
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     (period,) = await _calendar(hass)
-    assert "Jane Citizen" in period.summary and "wasn't watching" in period.description
+    assert "Jane Citizen" in period.summary and "not in the log" in period.description
     assert _state(hass, HISTORY) == "off"
+
+
+def _arm(controller, code: int, line: str | None = None) -> None:
+    """Set the area's live state, and log a line about it unless that got lost."""
+    controller.state.areas[16][1] = code
+    if line:
+        controller.log(line)
+
+
+async def _armed_then(hass: HomeAssistant, controller, entry, monkeypatch) -> None:
+    """Armed and in the calendar, with only the test's own polls from here."""
+    await _setup(hass, entry)
+    _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    controller.state.events.clear()  # its disarm is newer than what follows
+    _at(controller, 1.8)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+
+
+@pytest.mark.parametrize("lost", ["beyond the pages read back", "clock set back"])
+async def test_calendar_follows_the_live_status_after_a_gap(
+    hass: HomeAssistant, controller, monkeypatch, lost: str
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    if lost == "clock set back":
+        _at(controller, 30)
+        _arm(controller, 0, "Area Alarm Disarmed By User Jane Citizen")
+        _at(controller, 0)
+    else:
+        _arm(controller, 0)
+    controller.log("Input Living Opened")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary and "not in the log" in period.description
+    assert _state(hass, HISTORY) == "off"
+
+
+async def test_calendar_leaves_a_disarm_the_log_is_about_to_name(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    """The status is read after the log, so it can be one poll ahead."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    _arm(controller, 0)
+    await _refresh(hass, entry)
+    entry.runtime_data.coordinator.async_update_listeners()  # not another reading
+    entry.runtime_data.coordinator.async_update_listeners()
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Sam Citizen" in period.description and "not in the log" not in period.description
+
+
+@pytest.mark.parametrize("change", ["renamed", "deleted"])
+async def test_calendar_ends_the_period_of_an_area_that_is_gone(
+    hass: HomeAssistant, controller, monkeypatch, change: str
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    names = controller.state.names["GXT_AREAS_TBL"]
+    if change == "renamed":
+        names[16] = "House"
+        controller.state.areas[16][1] = 0
+    else:
+        del names[16], controller.state.areas[16]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "off"
+    assert len(await _calendar(hass)) == 1
+
+
+@pytest.mark.parametrize("code", [129, 131, 132, 99])
+async def test_calendar_stays_on_during_a_delay(hass: HomeAssistant, controller, monkeypatch, code: int) -> None:
+    """Only the disarmed codes are a disarm."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    controller.state.areas[16][1] = code
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "on"
+
+
+async def test_calendar_shows_an_arming_that_left_the_log(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    controller.log("Input Living Opened")
+    _arm(controller, 128)
+    await _setup(hass, entry)
+    (period,) = await _calendar(hass)
+    assert period.summary == "Alarm armed" and "not in the log" in period.description
+    assert _state(hass, HISTORY) == "on"
+    # The log is readable after all: its line has the time and the name.
+    _at(controller, 60)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert period.start.replace(tzinfo=None) == controller.clock
 
 
 def test_all_areas_state() -> None:

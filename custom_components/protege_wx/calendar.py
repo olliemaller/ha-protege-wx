@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from aioprotegewx.events import KIND_AREA, KIND_EMERGENCY, ParsedEvent
+from aioprotegewx.status import AREA_NOT_READY
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
@@ -27,6 +28,11 @@ MAX_ENTRIES = 500
 STORAGE_VERSION = 1
 # A short entry (alarm, failure to arm) shows as this long.
 _MARK = timedelta(minutes=1)
+# The status is read just after the log, so it can be a poll ahead of it. When
+# the next reading differs from the log too, the log has a gap.
+_READINGS_TO_DIFFER = 2
+_START_UNKNOWN = "Arming not in the log: the start is when Home Assistant noticed"
+_END_UNKNOWN = "Disarming not in the log: the end is when Home Assistant noticed"
 
 
 async def async_setup_entry(
@@ -61,30 +67,25 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         self._entries: list[dict[str, Any]] = []
         # Open armed periods per area: {"start", "summary", "description", "area"}
         self._open: dict[str, dict[str, Any]] = {}
+        # Per area: readings in a row whose status differs from the above.
+        self._differs: dict[str, int] = {}
+        self._reading = coordinator.data
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self._entries = list(data.get("entries", []))[-MAX_ENTRIES:]
         self._open = dict(data.get("open", {}))
-        # What the log says happened while Home Assistant wasn't running.
-        for parsed in self.coordinator.history:
-            self._record_late(parsed)
-        # The disarm may be too far back in the log to have been read.
-        for name in list(self._open):
-            area = self.coordinator.site.area_by_name(name)
-            status = self.coordinator.data.areas.get(area.id) if area else None
-            if status and status.known and not status.is_armed_or_arming:
-                item = self._open.pop(name)
-                note = "Disarmed while Home Assistant wasn't watching; the time is when it noticed"
-                self._entries.append(
-                    {**item, "end": dt_util.now().isoformat(), "description": f"{item['description']}\n{note}"}
-                )
-        self._save()
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        # What the log says happened while Home Assistant wasn't running.
+        for parsed in self.coordinator.history:
+            self._record_late(parsed)
+        self._reconcile(1)
+        self._save()
         self.async_on_remove(self.coordinator.async_add_event_listener(self._on_event))
         self.async_on_remove(self.coordinator.async_add_late_listener(self._on_late))
+        self.async_on_remove(self.coordinator.async_add_status_listener(self._on_poll))
 
     async def async_will_remove_from_hass(self) -> None:
         await super().async_will_remove_from_hass()
@@ -100,6 +101,55 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
 
     def _data(self) -> dict[str, Any]:
         return {"entries": self._entries, "open": self._open}
+
+    @callback
+    def _on_poll(self) -> None:
+        """Called before the poll's own readings are in, so with the last ones."""
+        if self.coordinator.data is self._reading:
+            return  # the poll before this one failed
+        self._reading = self.coordinator.data
+        if self._reconcile(_READINGS_TO_DIFFER):
+            self._save()
+            self.async_write_ha_state()
+
+    def _is_armed(self, name: str) -> bool | None:
+        """By the live status; None while that's unknown or in between. An area
+        that no longer exists isn't armed."""
+        codes = {
+            status.state_code if (status := self.coordinator.data.areas.get(area.id)) and status.known else None
+            for area in self.coordinator.site.areas.values()
+            if area.name == name
+        }
+        if codes & {128, 130}:  # armed, entry delay
+            return True
+        return False if codes <= {0, *AREA_NOT_READY} else None
+
+    def _reconcile(self, readings: int) -> bool:
+        """The log can have gaps, so the live status decides what is armed."""
+        if not self.coordinator.site.areas:
+            return False  # the list couldn't be read
+        changed = False
+        for name in {area.name for area in self.coordinator.site.areas.values()} | set(self._open):
+            armed = self._is_armed(name)
+            if armed is None or armed == (name in self._open):
+                self._differs.pop(name, None)
+                continue
+            self._differs[name] = self._differs.get(name, 0) + 1
+            if self._differs[name] < readings:
+                continue
+            del self._differs[name]
+            now = dt_util.now().replace(microsecond=0).isoformat()
+            if armed:
+                self._open[name] = {
+                    "start": now, "summary": f"{name} armed", "description": _START_UNKNOWN, "area": name,
+                }
+            else:
+                item = self._open.pop(name)
+                self._entries.append(
+                    {**item, "end": now, "description": f"{item['description']}\n{_END_UNKNOWN}"}
+                )
+            changed = True
+        return changed
 
     @callback
     def _on_event(self, parsed: ParsedEvent) -> None:
@@ -126,8 +176,10 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
             ):
                 return False
         started = self._open.get(area)
-        start = dt_util.parse_datetime(started["start"]) if started else None
-        if start and when < start and parsed.event_type in ("armed", "disarmed"):
+        if started and when < datetime.fromisoformat(started["start"]) and (
+            parsed.event_type == "disarmed"
+            or (parsed.event_type == "armed" and started["description"] != _START_UNKNOWN)
+        ):
             return False
         return self._record(parsed)
 
@@ -139,8 +191,13 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         who = self.coordinator.actor_name(parsed)
         by = f" by {who}" if who else ""
         kind = parsed.event_type
+        self._differs.pop(area, None)  # the log has caught up
         if parsed.kind == KIND_AREA and kind == "armed":
-            if (before := self._open.get(area)) and before["start"] != when:
+            before = self._open.get(area)
+            if before and before["start"] != when and not (
+                # This line is the arming that wasn't in the log.
+                before["description"] == _START_UNKNOWN and _when(parsed) < datetime.fromisoformat(before["start"])
+            ):
                 self._entries.append({**before, "end": when})  # armed in another mode now
             self._open[area] = {
                 "start": when,

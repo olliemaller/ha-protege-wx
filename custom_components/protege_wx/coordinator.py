@@ -97,11 +97,12 @@ _SEEN_LIMIT = 500
 # to automations. By the controller's clock: older than the newest line read or,
 # when the log went unread for longer than this, than the controller's time now.
 _STALE_SECONDS = 120
-# On the first read after a start or restart, these events from the last few
-# minutes are still announced (marked replayed), so an alarm, duress or failure
-# to arm that happened while Home Assistant was restarting isn't lost.
+# On the first read after a start or restart, these events (and emergencies) from
+# the last few minutes are still announced (marked replayed), so an alarm, duress or
+# failure to arm that happened while Home Assistant was restarting isn't lost.
+# After an outage they count as history only when older than this.
 _REPLAY_SECONDS = 600
-_REPLAY_AREA_TYPES = ("alarm", "failed_to_arm")
+_REPLAY_TYPES = {(KIND_AREA, "alarm"), (KIND_AREA, "failed_to_arm"), (KIND_DOOR, "forced_open")}
 # After an outage the newest page may all be new; read back this many pages to
 # find where we left off.
 _MAX_PAGES_BACK = 3
@@ -146,7 +147,10 @@ class PinGuard:
         saved = saved or {}
         self.store = store
         self._failures: deque[float] = deque(float(t) for t in saved.get("failures", []))
-        self._locked_until = float(saved.get("locked_until", 0.0))
+        # Capped: 0.13.0 and earlier saved lockouts of up to a day.
+        self._locked_until = min(
+            float(saved.get("locked_until", 0.0)), time.time() + self.MAX_LOCKOUT
+        )
         self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a day's gap
         self.lock = asyncio.Lock()
 
@@ -760,10 +764,9 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             local_now = dt_util.now().replace(tzinfo=None)
             late = []
             for p in meaningful:
-                recent = p.event.time and 0 <= (local_now - p.event.time).total_seconds() <= _REPLAY_SECONDS
-                urgent = p.kind == KIND_EMERGENCY or (
-                    p.kind == KIND_AREA and p.event_type in _REPLAY_AREA_TYPES
-                )
+                # abs: the controller's clock may be ahead of ours.
+                recent = p.event.time and abs((local_now - p.event.time).total_seconds()) <= _REPLAY_SECONDS
+                urgent = p.kind == KIND_EMERGENCY or (p.kind, p.event_type) in _REPLAY_TYPES
                 if recent and urgent:
                     late.append(p)
                     self._replayed.add(id(p))
@@ -781,10 +784,11 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             newest = max(newest, dt_util.now().replace(tzinfo=None) + timedelta(seconds=drift))
         news = []
         for p in meaningful:
+            limit = _REPLAY_SECONDS if (p.kind, p.event_type) in _REPLAY_TYPES else _STALE_SECONDS
             if (
                 p.kind != KIND_EMERGENCY  # an emergency is always news, however late
                 and p.event.time
-                and (newest - p.event.time).total_seconds() > _STALE_SECONDS
+                and (newest - p.event.time).total_seconds() > limit
             ):
                 self.history.append(p)  # caught up after an outage: not news
             else:

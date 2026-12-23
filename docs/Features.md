@@ -78,6 +78,7 @@ For templates and automations:
 | Ready to arm, Open zones | `zones` / `open_zones`: the names of the open zones |
 | Delay ends | `phase` (exit or entry), `exit_delay`, `entry_delay` |
 | Lock | `held_open`, `visitor_until` |
+| Hold open switch | `visitor_until` |
 | Arm when ready switch | `mode`, `until`, `open_zones` |
 | Events entities | `event_type`, `user`, `by`, `method`, `subject`, `text` |
 

@@ -90,6 +90,13 @@ class ProtegeHoldOpenSwitch(ProtegeEntity, SwitchEntity):
         status = self._status
         return None if status is None else status.is_latched
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """For the door schedule blueprint, which sees only this entity."""
+        visitors = self.coordinator.config_entry.runtime_data.visitors
+        until = visitors.until.get(self.rec_id) if visitors else None
+        return {"visitor_until": until.isoformat() if until else None}
+
     def _cancel_visitor(self) -> None:
         visitors = self.coordinator.config_entry.runtime_data.visitors
         if visitors:
@@ -105,8 +112,7 @@ class ProtegeHoldOpenSwitch(ProtegeEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         # Only undo our own latch; don't lock a door a schedule has unlocked.
-        # Unknown might be latched, so that locks.
-        if self.is_on is not False:
+        if self.is_on:
             await self._command(self.coordinator.client.lock_door(self.rec_id), self._cancel_visitor)
 
     async def async_service_pulse(self, seconds: int, code: str | None = None) -> None:

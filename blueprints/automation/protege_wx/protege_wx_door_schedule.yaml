@@ -6,7 +6,8 @@ blueprint:
     is on (for example weekdays 8:00 to 17:00), using the door's **Hold open**
     switch, and locks it again when the schedule ends. If the door can't be
     locked then, for example because the controller is offline, it's locked as
-    soon as the controller is back.
+    soon as the controller is back (unless a visitor unlock is still running,
+    which locks it itself).
 
 
     Make the schedule first under Settings > Devices & services > Helpers >
@@ -64,8 +65,11 @@ variables:
   should_be_open: >-
     {{ is_state(schedule_entity, 'on') and (panel == '' or is_state(panel, 'disarmed')) }}
 
-# Coming back only ever locks: someone may have locked the door on purpose.
-conditions: "{{ trigger.id != 'back' or not should_be_open }}"
+# Coming back only ever locks: someone may have locked the door on purpose. A
+# visitor unlock that's still running locks the door itself.
+conditions: >-
+  {{ trigger.id != 'back' or not (should_be_open
+     or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) > now()) }}
 
 actions:
   - if: "{{ should_be_open }}"

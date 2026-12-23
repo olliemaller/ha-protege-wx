@@ -1007,6 +1007,9 @@ class _Clock:
     def monotonic(self) -> float:
         return self._real.monotonic() + self.offset
 
+    def time(self) -> float:
+        return self._real.time() + self.offset
+
 
 @pytest.fixture
 def clock(monkeypatch):

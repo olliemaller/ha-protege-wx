@@ -26,7 +26,7 @@ from custom_components.protege_wx import voice
 from custom_components.protege_wx.const import DOMAIN, EVENT_LOG
 from custom_components.protege_wx.users import make_user
 
-from .test_coverage import _entity, no_details  # noqa: F401 - fixture
+from .test_coverage import no_details  # noqa: F401 - fixture
 from .test_integration import (  # noqa: F401 - fixtures
     ALARM,
     _door_commands,
@@ -590,6 +590,28 @@ async def test_a_relock_answered_late_keeps_a_new_visitors_relock(
     assert _door_commands(controller) == [2, 0, 2, 0]
 
 
+async def test_a_visitor_unlock_that_ends_after_the_unload_stays_saved(
+    hass: HomeAssistant, controller, hass_storage
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    visitors = entry.runtime_data.visitors
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def slow_unlock(_door_id: int, *, latched: bool = False) -> None:
+        started.set()
+        await go.wait()
+
+    with patch.object(entry.runtime_data.client, "unlock_door", slow_unlock):
+        visit = hass.async_create_task(visitors.async_unlock(0, 5))
+        await started.wait()
+        await hass.config_entries.async_unload(entry.entry_id)
+        go.set()
+        await visit
+    assert not visitors._timers
+    assert "0" in hass_storage[f"{DOMAIN}.{entry.entry_id}.visitor"]["data"]["doors"]
+
+
 async def test_a_failed_relock_is_not_retried_during_a_new_visit(hass: HomeAssistant, controller) -> None:
     entry = _entry(controller)
     await _setup(hass, entry)
@@ -710,12 +732,21 @@ async def test_door_schedule_tries_again_when_locking_fails(hass: HomeAssistant,
     assert _door_commands(controller) == [2, 0]
 
 
-async def test_hold_open_off_locks_a_door_in_an_unknown_state(hass: HomeAssistant, controller) -> None:
-    entry = _entry(controller)
-    await _setup(hass, entry)
-    entry.runtime_data.coordinator.data.doors.pop(0)
-    await _entity(hass, HOLD_OPEN).async_turn_off()
-    assert _door_commands(controller) == [0]
+async def test_door_schedule_leaves_a_running_visitor_unlock_alone_when_back(
+    hass: HomeAssistant, controller
+) -> None:
+    entry = await _door_on_a_schedule(hass, controller)
+    hass.states.async_set("schedule.office_hours", "off")
+    await hass.async_block_till_done()
+    await _visit(hass, 30)
+    await _go_offline(hass, controller, entry)
+    controller.offline = False
+    await _refresh(hass, entry)
+    await hass.async_block_till_done()
+    assert _state(hass, HOLD_OPEN) == "on"
+    assert _door_commands(controller) == [2, 0, 2]
+    await _tick(hass, 31 * 60)
+    assert _door_commands(controller) == [2, 0, 2, 0]
 
 
 # ── safety fixes: old events ────────────────────────────────────────────────
@@ -778,6 +809,54 @@ async def test_events_after_an_outage_allow_for_the_controllers_clock(
     assert [e.data["type"] for e in events] == ["armed"]
 
 
+@pytest.mark.parametrize("ahead", [-30, 30])  # seconds the controller's clock is ahead
+@pytest.mark.parametrize("empty_first", [False, True])
+async def test_a_recent_emergency_on_the_first_read_is_announced(
+    hass: HomeAssistant, controller, empty_first: bool, ahead: int
+) -> None:
+    events = async_capture_events(hass, "protege_wx_emergency")
+    controller.clock = dt_util.now().replace(tzinfo=None) + timedelta(seconds=ahead)
+    controller.deny_events = empty_first
+    entry = _entry(controller)
+    if empty_first:
+        await _setup(hass, entry)
+    controller.log("User Jane Citizen Duress Front Door")
+    controller.deny_events = False
+    if empty_first:
+        await _refresh(hass, entry)
+    else:
+        await _setup(hass, entry)
+    assert len(events) == 1
+
+
+@pytest.mark.parametrize(
+    ("line", "kind"),
+    [
+        ("Area Alarm Fire Alarm Activated", "alarm"),
+        ("Door Front Door Forced Open", "forced_open"),
+    ],
+)
+@pytest.mark.parametrize(("slow", "ago", "news"), [(0, 180, True), (300, 0, True), (0, 900, False)])
+async def test_recent_alarms_from_an_outage_are_announced(
+    hass: HomeAssistant, controller, freezer, line: str, kind: str, slow: int, ago: int, news: bool
+) -> None:
+    controller.clock = dt_util.now().replace(tzinfo=None) - timedelta(seconds=slow)
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    events = async_capture_events(hass, EVENT_LOG)
+    freezer.tick(timedelta(minutes=20))
+    controller.clock += timedelta(minutes=20) - timedelta(seconds=ago)
+    controller.log(line)
+    await _refresh(hass, entry)
+    assert [e.data["type"] for e in events] == ([kind] if news else [])
+
+
+def test_a_lockout_saved_by_an_earlier_version_is_cut_short() -> None:
+    now = coord.time.time()
+    guard = coord.PinGuard(None, {"failures": [], "locked_until": now + 80000, "lockouts": 9})
+    assert guard._locked_until <= now + guard.MAX_LOCKOUT + 1
+
+
 # ── safety fixes: voice ─────────────────────────────────────────────────────
 
 
@@ -785,15 +864,22 @@ async def test_voice_does_not_say_ready_from_old_readings(hass: HomeAssistant, c
     entry = _entry(controller)
     await _setup(hass, entry)
     assert voice.answer_ready(hass) == "Yes, the Alarm is ready to arm."
+    assert voice.answer_armed(hass) == "The Alarm is disarmed."
+    unreachable = "I can't reach the Alarm right now."
     unsure = "I can't tell if the Alarm is ready right now."
     controller.open_input(5)
     controller.offline = True
     for _ in range(coord.TOLERATED_POLL_FAILURES + 2):  # from the first failure, not only once unavailable
         await _refresh(hass, entry)
         assert voice.answer_ready(hass) == unsure
+        assert voice.answer_armed(hass) == unreachable
     controller.offline = False
     await _refresh(hass, entry)
     assert voice.answer_ready(hass).startswith("Not yet: Up Passage is open")
     controller.refuse_status.add("GXT_INPUTS_TBL")
     await _refresh(hass, entry)
     assert voice.answer_ready(hass) == unsure
+    assert voice.answer_armed(hass) == "The Alarm is disarmed."  # the areas were read
+    controller.refuse_status.add("GXT_AREAS_TBL")
+    await _refresh(hass, entry)
+    assert voice.answer_armed(hass) == unreachable

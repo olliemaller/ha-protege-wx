@@ -103,7 +103,8 @@ class ProtegeHoldOpenSwitch(ProtegeEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         # Only undo our own latch; don't lock a door a schedule has unlocked.
-        if self.is_on:
+        # Unknown might be latched, so that locks.
+        if self.is_on is not False:
             await self._command(self.coordinator.client.lock_door(self.rec_id))
             self._cancel_visitor()
 

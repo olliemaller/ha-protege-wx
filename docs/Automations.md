@@ -93,4 +93,6 @@ Arms away a few minutes after everyone has left, and optionally at bedtime when 
 
 [![Import the blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Folliemaller%2Fha-protege-wx%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fprotege_wx%2Fprotege_wx_door_schedule.yaml)
 
-Keeps a door unlocked (its **Hold open** switch) while a Home Assistant schedule helper is on, optionally only while an area is disarmed, and locks it when the schedule ends.
+Keeps a door unlocked (its **Hold open** switch) while a Home Assistant schedule helper is on, optionally only while an area is disarmed, and locks it when the schedule ends. If the door can't be locked then, it tries again every 30 seconds, or as soon as the controller is back. Coming back outside the schedule also locks a door someone held open by hand. A controller coming back never unlocks the door by itself, unless you've picked an area and that area is disarmed.
+
+Import the blueprint again to get a newer version; updating the integration doesn't update it.

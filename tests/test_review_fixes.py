@@ -2,7 +2,10 @@
 an optional PIN for unlocking, poll tolerance and the per-entry PIN guard."""
 from __future__ import annotations
 
+import asyncio
+import shutil
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -10,6 +13,7 @@ from aioprotegewx import ProtegeCommandError, ProtegeConnectionError
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -21,7 +25,7 @@ from custom_components.protege_wx import coordinator as coord
 from custom_components.protege_wx.const import DOMAIN
 from custom_components.protege_wx.users import make_user
 
-from .test_coverage import no_details  # noqa: F401 - fixture
+from .test_coverage import _entity, no_details  # noqa: F401 - fixture
 from .test_integration import (  # noqa: F401 - fixtures
     ALARM,
     _door_commands,
@@ -291,8 +295,6 @@ async def test_a_refused_but_known_pin_counts_and_answers_like_a_wrong_one(hass:
 
 
 async def test_parallel_wrong_pins_cant_slip_past_the_lockout(hass: HomeAssistant, controller) -> None:
-    import asyncio
-
     entry = _entry(controller, users=[make_user("Alex", "1234")])
     await _setup(hass, entry)
 
@@ -481,3 +483,79 @@ def test_slow_pin_guessing_locks_too() -> None:
             tries += 1
     assert tries < 60  # was every one of the 1440
     assert tries >= guard.DAY_FAILURES
+
+
+# ── safety fixes: doors held open ───────────────────────────────────────────
+
+HOLD_OPEN = "switch.front_door_hold_open"
+
+
+async def _door_on_a_schedule(hass: HomeAssistant, controller) -> MockConfigEntry:
+    """The door schedule blueprint, with the schedule on and the door held open."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    name = "protege_wx_door_schedule.yaml"
+    source = Path(__file__).parent.parent / "blueprints/automation/protege_wx" / name
+    target = Path(hass.config.path("blueprints/automation/protege_wx"))
+    await hass.async_add_executor_job(lambda: target.mkdir(parents=True, exist_ok=True))
+    await hass.async_add_executor_job(shutil.copy, source, target / name)
+    hass.states.async_set("schedule.office_hours", "off")
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {"automation": {"id": "x", "use_blueprint": {"path": f"protege_wx/{name}", "input": {
+            "schedule": "schedule.office_hours", "hold_open": HOLD_OPEN,
+        }}}},
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("schedule.office_hours", "on")
+    await hass.async_block_till_done()
+    assert _state(hass, HOLD_OPEN) == "on"
+    return entry
+
+
+async def _go_offline(hass: HomeAssistant, controller, entry) -> None:
+    controller.offline = True
+    for _ in range(coord.TOLERATED_POLL_FAILURES + 1):
+        await _refresh(hass, entry)
+    assert _state(hass, HOLD_OPEN) == "unavailable"
+
+
+async def test_door_schedule_that_ends_while_offline_locks_when_back(hass: HomeAssistant, controller) -> None:
+    entry = await _door_on_a_schedule(hass, controller)
+    await _go_offline(hass, controller, entry)
+    hass.states.async_set("schedule.office_hours", "off")
+    await hass.async_block_till_done()
+    controller.offline = False
+    await _refresh(hass, entry)
+    assert _door_commands(controller) == [2, 0]
+    assert _state(hass, HOLD_OPEN) == "off"
+
+
+async def test_door_schedule_does_not_unlock_a_door_when_back(hass: HomeAssistant, controller) -> None:
+    entry = await _door_on_a_schedule(hass, controller)
+    await hass.services.async_call("lock", "lock", {"entity_id": LOCK}, blocking=True)  # on purpose
+    await _go_offline(hass, controller, entry)
+    controller.offline = False
+    await _refresh(hass, entry)
+    assert _door_commands(controller) == [2, 0]
+
+
+async def test_door_schedule_tries_again_when_locking_fails(hass: HomeAssistant, controller) -> None:
+    entry = await _door_on_a_schedule(hass, controller)
+    with patch.object(entry.runtime_data.client, "lock_door", side_effect=_broken) as lock:
+        hass.states.async_set("schedule.office_hours", "off")
+        while not lock.called:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)  # async_block_till_done would sit out the 30 s
+    assert _door_commands(controller) == [2]
+    await _tick(hass, 31)
+    assert _door_commands(controller) == [2, 0]
+
+
+async def test_hold_open_off_locks_a_door_in_an_unknown_state(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    entry.runtime_data.coordinator.data.doors.pop(0)
+    await _entity(hass, HOLD_OPEN).async_turn_off()
+    assert _door_commands(controller) == [0]

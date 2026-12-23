@@ -6,6 +6,8 @@
 - Security: a visitor unlock saves its re-lock before it unlocks the door. Before, if the controller unlocked the door but its reply was lost, or Home Assistant stopped at that moment, the door stayed unlocked with nothing to lock it. If the controller refuses the unlock, no re-lock is left behind.
 - Security: PIN guessing is limited properly. A right PIN no longer clears the count of wrong ones (anyone with a PIN of their own could keep guessing), and 20 wrong PINs in a day now lock too, however slowly they're tried. To keep a guesser from shutting the household out, a lockout now lasts at most an hour (it was up to a day) and the doubling starts afresh after a day without one.
 - Security: the PIN of a user who is turned off, expired, outside their hours or not allowed to do something now gets the same "Wrong PIN" answer as any other, without the user's name, and counts as a wrong PIN. The reason goes to Home Assistant's log at info level.
+- Fixed: the **door unlock schedule** blueprint left the door unlocked if the controller was offline, or the lock command failed, when the schedule ended. It now locks the door when the controller is back, and tries again every 30 seconds until it's locked. **Import the blueprint again to get this.**
+- Fixed: turning a door's **Hold open** switch off locks the door when its state isn't known, instead of doing nothing.
 
 ## 0.13.0
 

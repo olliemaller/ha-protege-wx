@@ -557,9 +557,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
 
     @callback
     def async_add_late_listener(self, listener: Callable[[ParsedEvent], None]) -> CALLBACK_TYPE:
-        """Call ``listener`` for lines caught up after an outage. For keeping
-        records only: they're not news. Lines from before the start are in
-        ``history``."""
+        """Call ``listener`` for lines that are history, not news: for keeping
+        records only. Those read before it was added are in ``history``."""
         self._late_listeners.append(listener)
 
         @callback
@@ -759,6 +758,10 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                     break  # reached lines we had already seen
         return fresh
 
+    def _file(self, parsed: ParsedEvent) -> None:
+        self.history.append(parsed)
+        self.hass.loop.call_soon(self._tell, self._late_listeners, parsed)
+
     def _commit_events(self, fresh: list[tuple[tuple[Any, ...], ProtegeEvent]]) -> list[ParsedEvent]:
         """Mark lines as seen; return the meaningful ones that are news."""
         read_at = dt_util.utcnow()
@@ -793,7 +796,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                     late.append(p)
                     self._replayed.add(id(p))
                 else:
-                    self.history.append(p)
+                    self._file(p)
             if late:
                 _LOGGER.info("Announcing %d alarm event(s) from while Home Assistant was starting", len(late))
             return late
@@ -812,8 +815,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 and p.event.time
                 and (newest - p.event.time).total_seconds() > limit
             ):
-                self.history.append(p)  # caught up after an outage: not news
-                self.hass.loop.call_soon(self._tell, self._late_listeners, p)
+                self._file(p)  # caught up after an outage: not news
             else:
                 news.append(p)
         if news and len(fresh) <= 3 and not gap:

@@ -3045,6 +3045,33 @@ async def test_calendar_ignores_a_disarm_older_than_the_open_period(hass: HomeAs
     assert _state(hass, HISTORY) == "on"
 
 
+@pytest.mark.parametrize("missed", ["", "FAIL"])
+async def test_records_catch_up_when_the_first_log_read_fails(
+    hass: HomeAssistant, controller, monkeypatch, missed: str
+) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    _at(controller, 60)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    fired = async_capture_events(hass, "protege_wx_event")
+    events = coord.ProtegeClient.events
+
+    async def no_page(*_args):
+        if missed:
+            raise coord.ProtegeCommandError(missed)
+        return []
+
+    monkeypatch.setattr(coord.ProtegeClient, "events", no_page)
+    await _setup(hass, entry)
+    monkeypatch.setattr(coord.ProtegeClient, "events", events)
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert _last_seen(hass, "Jane Citizen") is not None
+    assert not fired
+
+
 def test_all_areas_state() -> None:
     from types import SimpleNamespace
 

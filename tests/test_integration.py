@@ -1585,6 +1585,17 @@ async def test_last_seen_is_when_the_door_was_used(hass: HomeAssistant, controll
     assert abs((dt_util.utcnow() - _last_seen(hass, "Sam Citizen")).total_seconds()) < 30
 
 
+async def test_last_seen_ignores_a_clock_that_is_far_behind(hass: HomeAssistant, controller) -> None:
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 60)
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    await _refresh(hass, entry)
+    assert abs((dt_util.utcnow() - _last_seen(hass, "Jane Citizen")).total_seconds()) < 30
+
+
 async def test_clock_drift_issue(hass: HomeAssistant, controller) -> None:
     from datetime import timedelta
 
@@ -2971,6 +2982,37 @@ async def test_calendar_shows_an_arming_that_left_the_log(hass: HomeAssistant, c
     (period,) = await _calendar(hass)
     assert "Jane Citizen" in period.summary
     assert period.start.replace(tzinfo=None) == controller.clock
+
+
+async def test_calendar_reads_a_line_only_once(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    _at(controller, 60)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("Area Alarm Fire Alarm Activated")
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    controller.log("Area Alarm Failure To ARM By User Jane Citizen")
+    await _setup(hass, entry)
+    first = await _calendar(hass)
+    assert len(first) == 3
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await _calendar(hass) == first
+
+
+async def test_calendar_ignores_a_disarm_older_than_the_open_period(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    _at(controller, 60)
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    _at(controller, 50)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    await _setup(hass, entry)
+    await hass.config_entries.async_reload(entry.entry_id)  # reads the disarm again
+    await hass.async_block_till_done()
+    (period,) = await _calendar(hass)
+    assert period.description == "Area Alarm Armed By User Jane Citizen"
+    assert _state(hass, HISTORY) == "on"
 
 
 def test_all_areas_state() -> None:

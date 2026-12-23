@@ -382,6 +382,18 @@ async def test_a_keypad_disarm_stops_arm_when_ready(hass: HomeAssistant, control
     assert [r.data["result"] for r in results] == ["cancelled"]
 
 
+async def test_a_keypad_disarm_during_an_outage_stops_arm_when_ready(
+    hass: HomeAssistant, controller, freezer
+) -> None:
+    controller.log("Area Alarm Disarmed By User Jane Citizen")  # before the wait: no matter
+    entry = await _start_waiting(hass, controller)
+    await _refresh(hass, entry)
+    assert entry.runtime_data.arm_when_ready.waiting(16)
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    freezer.tick(timedelta(minutes=10))
+    await _close_and_check_not_armed(hass, controller, entry)
+
+
 async def test_an_alarmo_disarm_stops_arm_when_ready(hass: HomeAssistant, controller) -> None:
     hass.states.async_set("alarm_control_panel.alarmo", "disarmed")
     entry = await _start_waiting(

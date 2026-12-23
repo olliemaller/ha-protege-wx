@@ -72,6 +72,8 @@ class _Wait:
     minutes: int
     until: datetime
     started_by: str | None
+    # The newest event in the history when the wait began.
+    last_event: ParsedEvent | None = None
     refusals: int = 0
     busy: bool = False
     # A cancel or time-out that arrived while an arm command was in flight;
@@ -90,7 +92,7 @@ class ArmWhenReady:
         # The mode each area's switch arms in (from its select).
         self.preferred: dict[int, str] = {}
         self._listeners: list[CALLBACK_TYPE] = []
-        self._remove: list[CALLBACK_TYPE] = []
+        self._remove: CALLBACK_TYPE | None = None
 
     # ── state for the entities ─────────────────────────────────────────────
 
@@ -123,17 +125,15 @@ class ArmWhenReady:
 
     @callback
     def async_start(self) -> None:
-        self._remove = [
-            self.coordinator.async_add_event_listener(self._on_event),
-            self.coordinator.async_add_listener(self._on_poll),
-        ]
+        self._remove = self.coordinator.async_add_listener(self._on_poll)
 
     @callback
     def async_stop(self) -> None:
         """Stop for an unload, reload or shutdown. Waits don't survive it, so
         each one reports that it was cancelled rather than going quiet."""
-        while self._remove:
-            self._remove.pop()()
+        if self._remove:
+            self._remove()
+            self._remove = None
         runtime = getattr(self.coordinator.config_entry, "runtime_data", None)
         for area_id in list(self._waits):
             panel = runtime.areas.get(area_id) if runtime is not None else None
@@ -162,7 +162,11 @@ class ArmWhenReady:
             )
         self._end(area_id)  # a new request replaces an old one
         until = dt_util.utcnow() + timedelta(minutes=minutes)
-        wait = _Wait(mode=mode, minutes=minutes, until=until, started_by=started_by)
+        history = self.coordinator.history
+        wait = _Wait(
+            mode=mode, minutes=minutes, until=until, started_by=started_by,
+            last_event=history[-1] if history else None,
+        )
 
         async def _timeout(_now: datetime) -> None:
             wait.cancel_timer = None
@@ -201,23 +205,27 @@ class ArmWhenReady:
 
     @callback
     def _on_poll(self) -> None:
-        # The events read in the same poll go out first, so a disarm among them
-        # stops the wait before the zones are checked.
+        # The events read in the same poll reach the history first, so a disarm
+        # among them stops the wait before the zones are checked.
         self.hass.loop.call_soon(self._on_update)
 
-    @callback
-    def _on_event(self, parsed: ParsedEvent) -> None:
-        """Disarmed from a keypad, a reader, a schedule or another app. The area
-        was disarmed already, so its status doesn't change; only the log says so.
+    def _disarmed_elsewhere(self, panel: ProtegeArea, wait: _Wait) -> bool:
+        """Disarmed since the wait began from a keypad, a reader, a schedule or
+        another app. The area was disarmed already, so its status doesn't change;
+        only the log says so. The history has late lines too (after an outage).
         Home Assistant's own disarms cancel the wait directly, and their log
         lines may be read after a newer wait has started, so they're skipped."""
-        if parsed.kind != KIND_AREA or parsed.event_type != "disarmed":
-            return
-        if parsed.by and self.coordinator.is_own_operator(parsed.by):
-            return
-        for panel in self.coordinator.config_entry.runtime_data.areas.values():
-            if panel.area.name == parsed.subject:
-                self.async_cancel(panel)
+        for parsed in reversed(self.coordinator.history):
+            if parsed is wait.last_event:
+                return False
+            if (
+                parsed.kind == KIND_AREA
+                and parsed.event_type == "disarmed"
+                and parsed.subject == panel.area.name
+                and not (parsed.by and self.coordinator.is_own_operator(parsed.by))
+            ):
+                return True
+        return False
 
     @callback
     def _on_update(self) -> None:
@@ -226,6 +234,9 @@ class ArmWhenReady:
             return
         for area_id, wait in list(self._waits.items()):
             panel = runtime.areas.get(area_id)
+            if panel is not None and self._disarmed_elsewhere(panel, wait):
+                self._finish(panel, RESULT_CANCELLED)
+                continue
             status = self.coordinator.data.areas.get(area_id)
             if panel is None or status is None or not status.known:
                 continue

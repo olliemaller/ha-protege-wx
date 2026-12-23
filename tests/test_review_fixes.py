@@ -97,6 +97,24 @@ async def test_failed_relocks_raise_and_clear_a_repair(hass: HomeAssistant, cont
     assert _door_commands(controller)[-1] == 0
 
 
+async def test_relock_repair_goes_when_the_next_setup_locks_the_door(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    await hass.services.async_call(DOMAIN, "visitor_unlock", {"entity_id": LOCK, "minutes": 1}, blocking=True)
+    monkeypatch.setattr(entry.runtime_data.client, "lock_door", _broken)
+    issue_id = f"visitor_relock_failed_{entry.entry_id}_0"
+    for seconds in (65, 100, 135):
+        await _tick(hass, seconds)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _tick(hass, 140)
+    assert _door_commands(controller)[-1] == 0
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
 async def test_unload_locks_a_visitor_door(hass: HomeAssistant, controller) -> None:
     entry = _entry(controller)
     await _setup(hass, entry)

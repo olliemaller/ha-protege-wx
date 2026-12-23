@@ -204,8 +204,8 @@ class VisitorUnlocks:
         return f"{ISSUE_VISITOR_RELOCK}_{self.coordinator.config_entry.entry_id}_{door_id}"
 
     def _clear_issue(self, door_id: int) -> None:
-        if self._failures.pop(door_id, 0) >= VISITOR_RELOCK_ATTEMPTS:
-            ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(door_id))
+        self._failures.pop(door_id, None)  # empty after a reload, but the issue isn't
+        ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(door_id))
 
     def _relock_failed(self, door_id: int) -> None:
         self._failures[door_id] = self._failures.get(door_id, 0) + 1

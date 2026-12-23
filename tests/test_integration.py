@@ -3003,6 +3003,24 @@ async def test_calendar_shows_an_arming_that_left_the_log(hass: HomeAssistant, c
     assert period.start.replace(tzinfo=None) == controller.clock
 
 
+def _refuse_log(monkeypatch) -> None:
+    async def refused(*_args):
+        raise coord.ProtegeCommandError("busy")
+
+    monkeypatch.setattr(coord.ProtegeClient, "events", refused)
+
+
+async def test_calendar_keeps_periods_when_the_area_list_cant_be_read(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    entry.runtime_data.coordinator.site.areas.clear()
+    for _ in range(3):
+        await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+
+
 async def test_calendar_doesnt_reopen_a_period_older_than_a_finished_one(
     hass: HomeAssistant, controller, hass_storage
 ) -> None:

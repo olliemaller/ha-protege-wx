@@ -935,11 +935,17 @@ async def test_a_cancelled_commands_refresh_ends_with_the_entry(hass: HomeAssist
     await _setup(hass, entry)
     client, coordinator = entry.runtime_data.client, entry.runtime_data.coordinator
     go_on = await _cancel_during_the_refresh(hass, entry)
-    unload = asyncio.create_task(hass.config_entries.async_unload(entry.entry_id))
-    while not client._closed:
-        await asyncio.sleep(0.01)
-    go_on.set()
-    assert await unload
+
+    async def logout() -> None:  # no request: Home Assistant may be closing the web session at the same time
+        client._key = client._sessid = None
+
+    with patch.object(client, "logout", logout):
+        unload = asyncio.create_task(hass.config_entries.async_unload(entry.entry_id))
+        async with asyncio.timeout(5):
+            while not client._closed:
+                await asyncio.sleep(0.01)
+        go_on.set()
+        assert await unload
     await hass.async_block_till_done()
     assert client._key is None  # didn't log in again
     assert coordinator._unsub_refresh is None  # nor schedule another read

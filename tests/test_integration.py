@@ -3100,6 +3100,33 @@ async def test_calendar_keeps_one_period_when_the_controllers_clock_is_ahead(
     assert _state(hass, HISTORY) == "on"  # not off until the clocks agree
 
 
+async def test_calendar_is_off_after_a_disarm_with_the_controllers_clock_ahead(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    _at(controller, -2)
+    _arm(controller, 0, "Area Alarm Disarmed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "off"
+    # What's kept is the controller's own time, so reading the lines again adds nothing.
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "off"
+    (kept,) = hass.data["entity_components"]["calendar"].get_entity(HISTORY)._entries
+    assert coord.datetime.fromisoformat(kept["end"]).replace(tzinfo=None) == controller.clock
+
+
+async def test_calendar_keeps_an_alarm_entry_on_for_its_minute(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    await _setup(hass, entry)
+    _at(controller, 0.1)
+    controller.log("Area Alarm Fire Alarm Activated")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+
+
 async def test_calendar_keeps_periods_when_the_area_list_cant_be_read(
     hass: HomeAssistant, controller, monkeypatch
 ) -> None:

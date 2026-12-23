@@ -262,6 +262,9 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         for item in self._entries:
             start, end = dt_util.parse_datetime(item["start"]), dt_util.parse_datetime(item["end"])
             if start and end:
+                if item["summary"].startswith(f"{item['area']} armed"):
+                    # Over, even if the controller's clock is ahead.
+                    start, end = min(start, now - timedelta(seconds=1)), min(end, now)
                 events.append(
                     CalendarEvent(start=start, end=max(end, start + timedelta(seconds=1)),
                                   summary=item["summary"], description=item.get("description"),

@@ -183,14 +183,14 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
             or (parsed.event_type == "armed" and started["description"] != _START_UNKNOWN)
         ):
             return False
-        return self._record(parsed)
+        return self._record(parsed, late=True)
 
-    def _record(self, parsed: ParsedEvent) -> bool:
+    def _record(self, parsed: ParsedEvent, *, late: bool = False) -> bool:
         if parsed.kind not in (KIND_AREA, KIND_EMERGENCY):
             return False
         area = parsed.subject or "Controller"
         when = _when(parsed).isoformat()
-        who = self.coordinator.actor_name(parsed)
+        who = self.coordinator.actor_name(parsed, late=late)
         by = f" by {who}" if who else ""
         kind = parsed.event_type
         self._differs.pop(area, None)  # the log has caught up

@@ -1070,12 +1070,13 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
 
     # ── logbook ────────────────────────────────────────────────────────────
 
-    def actor_name(self, parsed: ParsedEvent) -> str | None:
-        """Who did it, naming the Home Assistant user when this integration did."""
+    def actor_name(self, parsed: ParsedEvent, *, late: bool = False) -> str | None:
+        """Who did it, naming the Home Assistant user when this integration did
+        (not for a ``late`` line: it may be older than that user's command)."""
         if not parsed.by or not self.is_own_operator(parsed.by):
             return parsed.by
         area = self.site.area_by_name(parsed.subject or "") if parsed.kind == KIND_AREA else None
-        actor = self.ha_actor.get(area.id) if area else None
+        actor = self.ha_actor.get(area.id) if area and not late else None
         if actor and time.monotonic() - actor[1] < 30:
             return f"{actor[0]} (Home Assistant)"
         return "Home Assistant"

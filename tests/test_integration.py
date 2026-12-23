@@ -3072,6 +3072,23 @@ async def test_records_catch_up_when_the_first_log_read_fails(
     assert not fired
 
 
+async def test_calendar_doesnt_credit_an_old_line_to_todays_user(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    import time
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    entry.runtime_data.coordinator.ha_actor[16] = ("Sam", time.monotonic())
+    _at(controller, 60)
+    controller.log("Area Alarm Failure To ARM By Home Assistant")
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    await _refresh(hass, entry)
+    (failure,) = await _calendar(hass)
+    assert failure.summary == "Failed to arm: Alarm by Home Assistant"
+
+
 def test_all_areas_state() -> None:
     from types import SimpleNamespace
 

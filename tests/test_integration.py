@@ -2744,6 +2744,44 @@ async def test_calendar_keeps_a_period_that_ends_in_another_mode(hass: HomeAssis
     assert first.end == second.start
 
 
+async def test_calendar_catches_up_after_an_outage(hass: HomeAssistant, controller) -> None:
+    """Not news for automations, but still what happened."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    fired = async_capture_events(hass, "protege_wx_event")
+    _at(controller, 60)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert (period.end - period.start).total_seconds() == 1
+    assert _state(hass, HISTORY) == "off"
+    assert not [e for e in fired if e.data.get("kind") == "area"]
+
+
+async def test_calendar_catches_up_after_a_restart(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.state.events.clear()  # its disarm is newer than what follows
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    controller.log("Area Alarm Armed By User Sam Citizen")
+    for _ in range(2):  # reading the same page again adds nothing
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        first, second = await _calendar(hass)
+        assert "Jane" in first.summary and "Sam" in first.description
+        assert "Sam" in second.summary
+        assert _state(hass, HISTORY) == "on"
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 def test_all_areas_state() -> None:
     from types import SimpleNamespace
 

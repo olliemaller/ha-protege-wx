@@ -506,6 +506,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         self._event_seq = 0
         self.history: deque[ParsedEvent] = deque(maxlen=EVENT_HISTORY)
         self._event_listeners: list[Callable[[ParsedEvent], None]] = []
+        self._late_listeners: list[Callable[[ParsedEvent], None]] = []
         # Who used Home Assistant to control an area: area id -> (name, time).
         self.ha_actor: dict[int, tuple[str, float]] = {}
         # Per area: the mode Home Assistant last asked to arm in, and when.
@@ -551,6 +552,19 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         @callback
         def remove() -> None:
             self._event_listeners.remove(listener)
+
+        return remove
+
+    @callback
+    def async_add_late_listener(self, listener: Callable[[ParsedEvent], None]) -> CALLBACK_TYPE:
+        """Call ``listener`` for lines caught up after an outage. For keeping
+        records only: they're not news. Lines from before the start are in
+        ``history``."""
+        self._late_listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._late_listeners.remove(listener)
 
         return remove
 
@@ -799,6 +813,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 and (newest - p.event.time).total_seconds() > limit
             ):
                 self.history.append(p)  # caught up after an outage: not news
+                self.hass.loop.call_soon(self._tell, self._late_listeners, p)
             else:
                 news.append(p)
         if news and len(fresh) <= 3 and not gap:
@@ -944,11 +959,15 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 self._failed_to_arm(parsed, zones)
             if parsed.kind == KIND_EMERGENCY:
                 self._emergency(parsed, replayed)
-            for listener in list(self._event_listeners):
-                try:
-                    listener(parsed)
-                except Exception:  # one broken listener mustn't drop the rest
-                    _LOGGER.exception("Error handling Protege event %s", parsed.event.text)
+            self._tell(self._event_listeners, parsed)
+
+    @callback
+    def _tell(self, listeners: list[Callable[[ParsedEvent], None]], parsed: ParsedEvent) -> None:
+        for listener in list(listeners):
+            try:
+                listener(parsed)
+            except Exception:  # one broken listener mustn't drop the rest
+                _LOGGER.exception("Error handling Protege event %s", parsed.event.text)
 
     # ── per-poll tracking: alarm cause, delays, zone activity ─────────────
 

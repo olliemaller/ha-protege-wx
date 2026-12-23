@@ -66,10 +66,14 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         data = await self._store.async_load() or {}
         self._entries = list(data.get("entries", []))[-MAX_ENTRIES:]
         self._open = dict(data.get("open", {}))
+        # What the log says happened while Home Assistant wasn't running.
+        if [p for p in self.coordinator.history if self._record_late(p)]:
+            self._save()
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(self.coordinator.async_add_event_listener(self._on_event))
+        self.async_on_remove(self.coordinator.async_add_late_listener(self._on_late))
 
     @property
     def available(self) -> bool:
@@ -81,8 +85,37 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
 
     @callback
     def _on_event(self, parsed: ParsedEvent) -> None:
+        if self._record(parsed):
+            self._save()
+            self.async_write_ha_state()
+
+    @callback
+    def _on_late(self, parsed: ParsedEvent) -> None:
+        if self._record_late(parsed):
+            self._save()
+            self.async_write_ha_state()
+
+    def _record_late(self, parsed: ParsedEvent) -> bool:
+        """Record an older line, which may be here already or be out of date."""
+        if parsed.event.time is None:
+            return False
+        area, when = parsed.subject or "Controller", _when(parsed)
+        for item in [*self._entries, *self._open.values()]:
+            if (
+                item["area"] == area
+                and when.isoformat() in (item["start"], item.get("end"))
+                and parsed.event.text in item["description"].split("\n")
+            ):
+                return False
+        started = self._open.get(area)
+        start = dt_util.parse_datetime(started["start"]) if started else None
+        if start and when < start and parsed.event_type in ("armed", "disarmed"):
+            return False
+        return self._record(parsed)
+
+    def _record(self, parsed: ParsedEvent) -> bool:
         if parsed.kind not in (KIND_AREA, KIND_EMERGENCY):
-            return
+            return False
         area = parsed.subject or "Controller"
         when = _when(parsed).isoformat()
         who = self.coordinator.actor_name(parsed)
@@ -115,9 +148,8 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
                 }
             )
         else:
-            return
-        self._save()
-        self.async_write_ha_state()
+            return False
+        return True
 
     def _all(self) -> list[CalendarEvent]:
         now = dt_util.now()

@@ -823,20 +823,127 @@ async def test_door_schedule_that_ends_while_offline_locks_when_the_area_never_r
         assert _state(hass, HOLD_OPEN) == ("on" if visitor else "off")
 
 
-async def test_door_schedule_stops_trying_to_lock_once_a_visitor_unlocks(
-    hass: HomeAssistant, controller
-) -> None:
+async def _fire(hass: HomeAssistant, seconds: float) -> None:
+    """Like _tick, but doesn't sit out the blueprint's next 30 s wait."""
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+    await asyncio.sleep(0.2)
+
+
+async def _wait_for_commands(controller, expected: list[int]) -> None:
+    async with asyncio.timeout(5):
+        while _door_commands(controller) != expected:
+            await asyncio.sleep(0.01)
+
+
+async def _failed_lock_after_hours(hass: HomeAssistant, controller) -> MockConfigEntry:
+    """The schedule has ended, the lock failed, and the blueprint is waiting to try again."""
     entry = await _door_on_a_schedule(hass, controller)
     with patch.object(entry.runtime_data.client, "lock_door", side_effect=_broken) as lock:
         hass.states.async_set("schedule.office_hours", "off")
         while not lock.called:
             await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)  # async_block_till_done would sit out the 30 s
+        await asyncio.sleep(0.05)
+    assert _door_commands(controller) == [2]
+    return entry
+
+
+async def test_door_schedule_leaves_a_visitor_who_unlocks_during_the_retry_alone(
+    hass: HomeAssistant, controller
+) -> None:
+    await _failed_lock_after_hours(hass, controller)
     await _visit(hass, 30)
-    await _tick(hass, 31)
+    for _ in range(3):
+        await _fire(hass, 31)
     assert _door_commands(controller) == [2, 2]
-    await _tick(hass, 31 * 60)
+    await _fire(hass, 31 * 60)
+    await _wait_for_commands(controller, [2, 2, 0])
+    await _tick(hass, 31)  # the door is locked, so the blueprint is done
     assert _door_commands(controller) == [2, 2, 0]
+
+
+async def test_door_schedule_keeps_trying_to_lock_when_a_visitor_unlock_is_refused(
+    hass: HomeAssistant, controller
+) -> None:
+    entry = await _failed_lock_after_hours(hass, controller)
+    refuse = asyncio.Event()
+
+    async def refused_later(*_args, **_kwargs):
+        await refuse.wait()
+        raise ProtegeCommandError("refused")
+
+    with patch.object(entry.runtime_data.client, "unlock_door", refused_later):
+        visit = hass.async_create_task(_visit(hass, 30))
+        await asyncio.sleep(0.05)
+        entry.runtime_data.coordinator.async_update_listeners()
+        assert hass.states.get(HOLD_OPEN).attributes["visitor_until"]
+        await _fire(hass, 31)  # the retry falls while the controller is still deciding
+        refuse.set()
+        with pytest.raises(HomeAssistantError):
+            await visit
+    await entry.runtime_data.coordinator.async_refresh()
+    await _fire(hass, 31)
+    await _wait_for_commands(controller, [2, 0])
+    await _tick(hass, 31)
+
+
+# ── safety fixes: a cancelled command ───────────────────────────────────────
+
+
+async def _cancel_during_the_refresh(
+    hass: HomeAssistant, entry, action: tuple[str, str, str] = ("switch", "turn_on", HOLD_OPEN)
+) -> asyncio.Event:
+    """Run a command, cancelled (as a restarted automation does) during the
+    status refresh after the command. Setting the event lets that refresh go on."""
+    client = entry.runtime_data.client
+    read, reading, go_on = client.area_status, asyncio.Event(), asyncio.Event()
+
+    async def slow():
+        reading.set()
+        await go_on.wait()
+        return await read()
+
+    with patch.object(client, "area_status", slow):
+        command = asyncio.create_task(
+            hass.services.async_call(action[0], action[1], {"entity_id": action[2]}, blocking=True)
+        )
+        await reading.wait()
+        command.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await command
+    return go_on
+
+
+@pytest.mark.parametrize(
+    "action", [("switch", "turn_on", HOLD_OPEN), ("alarm_control_panel", "alarm_arm_away", ALARM)]
+)
+async def test_a_cancelled_command_does_not_block_a_disarm(
+    hass: HomeAssistant, controller, action: tuple[str, str, str]
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    go_on = await _cancel_during_the_refresh(hass, entry, action)
+    sent = len(controller.state.commands)
+    assert entry.runtime_data.coordinator.last_update_success
+    go_on.set()
+    await hass.services.async_call("alarm_control_panel", "alarm_disarm", {"entity_id": ALARM}, blocking=True)
+    assert any("SubType=GXT_AREAS_TBL" in c for c in controller.state.commands[sent:])
+    assert _state(hass, ALARM) == "disarmed"
+
+
+async def test_a_cancelled_commands_refresh_ends_with_the_entry(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    client, coordinator = entry.runtime_data.client, entry.runtime_data.coordinator
+    go_on = await _cancel_during_the_refresh(hass, entry)
+    unload = asyncio.create_task(hass.config_entries.async_unload(entry.entry_id))
+    while not client._closed:
+        await asyncio.sleep(0.01)
+    go_on.set()
+    assert await unload
+    await hass.async_block_till_done()
+    assert client._key is None  # didn't log in again
+    assert coordinator._unsub_refresh is None  # nor schedule another read
+    assert not hass.config_entries.flow.async_progress()  # nor ask for the password
 
 
 # ── safety fixes: old events ────────────────────────────────────────────────

@@ -650,6 +650,14 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             self._poll_outputs = True
             self._last_full = None
 
+    async def async_refresh(self) -> None:
+        """Finish the read even if the caller is cancelled (an automation restarted
+        mid-command): a cancelled read makes every entity unavailable until the next
+        poll, and Home Assistant skips commands to unavailable entities."""
+        await asyncio.shield(
+            self.config_entry.async_create_task(self.hass, super().async_refresh(), "protege_wx refresh")
+        )
+
     async def async_refresh_all(self) -> None:
         """Re-read everything now (after a command), not just areas and inputs."""
         self._last_full = None

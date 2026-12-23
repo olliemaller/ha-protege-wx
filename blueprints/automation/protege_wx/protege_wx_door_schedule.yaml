@@ -86,17 +86,19 @@ actions:
         target:
           entity_id: !input hold_open
     else:
-      # Until it's off (or unavailable: then "back" above takes over), or a new
-      # visitor unlock is running, which locks the door itself.
+      # Until it's off (or unavailable: then "back" above takes over). A retry
+      # leaves a visitor unlock alone, but keeps going in case it's refused.
       - repeat:
           sequence:
-            - action: switch.turn_off
-              target:
-                entity_id: !input hold_open
-              continue_on_error: true
+            - if: >-
+                {{ repeat.first
+                   or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) <= now() }}
+              then:
+                - action: switch.turn_off
+                  target:
+                    entity_id: !input hold_open
+                  continue_on_error: true
             - if: "{{ is_state(hold_open, 'on') }}"
               then:
                 - delay: 30
-          until: >-
-            {{ not is_state(hold_open, 'on')
-               or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) > now() }}
+          until: "{{ not is_state(hold_open, 'on') }}"

@@ -1247,6 +1247,35 @@ async def test_unreachable_goes_with_an_entry_that_never_came_back(hass: HomeAss
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
 
 
+@pytest.mark.parametrize("when", ["poll", "setup"])
+async def test_a_refused_login_is_not_unreachable(hass: HomeAssistant, controller, when: str) -> None:
+    """The controller is back but wants another password: only that is asked for."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.protege_wx.health import entry_health
+
+    entry = _entry(controller)
+    if when == "poll":
+        await _setup(hass, entry)
+    else:
+        entry.add_to_hass(hass)
+    health = entry_health(hass, entry.entry_id)
+    health.record_failure(controller.host, 0)
+    health.record_failure(controller.host, 16 * 60)
+    issue_id = f"controller_unreachable_{entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    controller.lock_out = True
+    controller.sessions.clear()
+    if when == "poll":
+        controller.drop_sessions = True
+        await _refresh(hass, entry)
+    else:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
 async def test_connection_sensor_follows_repeated_failures(hass: HomeAssistant, controller) -> None:
     entry = _entry(controller)
     await _setup(hass, entry)

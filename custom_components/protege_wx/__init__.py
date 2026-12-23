@@ -338,6 +338,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> b
         await coordinator.async_config_entry_first_refresh()
     except ProtegeAuthError as err:
         await _close()
+        entry_health(hass, entry.entry_id).record_success()  # it answered
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="setup_auth_failed",

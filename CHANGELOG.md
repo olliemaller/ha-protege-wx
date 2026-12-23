@@ -19,6 +19,7 @@ Needs the next aioprotegewx release: raise the pin in `manifest.json` before rel
 - Changed: a command that fails now says "The command wasn't confirmed" with the reason, because with a lost reply the controller may have run it.
 - Fixed: the Repair saying a door won't lock after a visitor unlock stayed when the door was locked after a reload of the integration. It now clears once the door is locked.
 - Fixed: removing a controller that never came back left its "unreachable" Repair behind for good.
+- Fixed: when a controller came back but refused the login, the "unreachable" Repair stayed next to the request for a new password.
 
 ## 0.13.0
 

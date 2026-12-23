@@ -822,6 +822,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 return self.data
             raise
         except ConfigEntryAuthFailed:
+            self.health.record_success()  # it answered, and polling stops here
             self._notify_status()
             raise
         self.poll_failures = 0

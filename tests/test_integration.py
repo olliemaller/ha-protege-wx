@@ -1228,6 +1228,25 @@ async def test_unreachable_counts_across_setup_retries(hass: HomeAssistant, cont
     assert issue is not None and issue.is_persistent
 
 
+async def test_unreachable_goes_with_an_entry_that_never_came_back(hass: HomeAssistant, controller) -> None:
+    """Such an entry was never loaded, so it isn't unloaded either."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.protege_wx.health import entry_health
+
+    controller.offline = True
+    entry = _entry(controller)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    health = entry_health(hass, entry.entry_id)
+    health.record_failure(controller.host, health.failing_since + 16 * 60)
+    issue_id = f"controller_unreachable_{entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
 async def test_connection_sensor_follows_repeated_failures(hass: HomeAssistant, controller) -> None:
     entry = _entry(controller)
     await _setup(hass, entry)

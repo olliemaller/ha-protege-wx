@@ -485,6 +485,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ProtegeConfigEntry) -> 
     from homeassistant.helpers.storage import Store
 
     await async_remove_pin_guard(hass, entry.entry_id)
+    entry_health(hass, entry.entry_id).clear_all()  # not unloaded if setup never worked
     data: dict[Any, Any] = hass.data.get(DOMAIN, {})
     for key in [k for k in data if isinstance(k, tuple) and entry.entry_id in k]:
         data.pop(key)

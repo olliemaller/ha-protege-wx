@@ -200,7 +200,8 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
             before = self._open.get(area)
             if before and before["start"] != when and not (
                 # This line is the arming that wasn't in the log.
-                before["description"] == _START_UNKNOWN and _when(parsed) < datetime.fromisoformat(before["start"])
+                before["description"] == _START_UNKNOWN
+                and _when(parsed) <= datetime.fromisoformat(before["start"]) + CLOCK_SLACK
             ):
                 self._entries.append({**before, "end": when})  # armed in another mode now
             self._open[area] = {
@@ -269,8 +270,9 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         for item in self._open.values():  # still armed: runs until now
             start = dt_util.parse_datetime(item["start"])
             if start:
+                start = min(start, now)  # the controller's clock may be ahead
                 events.append(
-                    CalendarEvent(start=start, end=max(now + _MARK, start + timedelta(seconds=1)),
+                    CalendarEvent(start=start, end=now + _MARK,
                                   summary=item["summary"], description=item.get("description"),
                                   location=item.get("area"))
                 )
@@ -279,8 +281,8 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
     @property
     def event(self) -> CalendarEvent | None:
         """The current armed period or alarm, else the most recent entry."""
-        now = dt_util.now()
         events = self._all()
+        now = dt_util.now()
         return next((e for e in reversed(events) if e.start <= now < e.end), events[-1] if events else None)
 
     async def async_get_events(

@@ -3079,6 +3079,27 @@ async def test_calendar_ignores_a_live_disarm_from_before_an_unknown_start(
     assert _state(hass, HISTORY) == "on"
 
 
+async def test_calendar_keeps_one_period_when_the_controllers_clock_is_ahead(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    controller.state.events.clear()
+    read = coord.ProtegeClient.events
+    _refuse_log(monkeypatch)
+    _at(controller, -1)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+    monkeypatch.setattr(coord.ProtegeClient, "events", read)
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert _state(hass, HISTORY) == "on"  # not off until the clocks agree
+
+
 async def test_calendar_keeps_periods_when_the_area_list_cant_be_read(
     hass: HomeAssistant, controller, monkeypatch
 ) -> None:

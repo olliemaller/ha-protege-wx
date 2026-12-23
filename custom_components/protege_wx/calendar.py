@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 from . import ProtegeConfigEntry
 from .compat import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
-from .coordinator import ProtegeCoordinator
+from .coordinator import CLOCK_SLACK, ProtegeCoordinator
 from .entity import ProtegeEntity
 
 PARALLEL_UPDATES = 0
@@ -178,9 +178,11 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
             if parsed.event_type == "armed" and over and when < datetime.fromisoformat(item["end"]):
                 return False
         started = self._open.get(area)
-        if started and when < datetime.fromisoformat(started["start"]) and (
-            parsed.event_type == "disarmed"
-            or (parsed.event_type == "armed" and started["description"] != _START_UNKNOWN)
+        if (
+            started
+            and parsed.event_type == "armed"
+            and when < datetime.fromisoformat(started["start"])
+            and started["description"] != _START_UNKNOWN
         ):
             return False
         return self._record(parsed, late=True)
@@ -208,11 +210,18 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
                 "area": area,
             }
         elif parsed.kind == KIND_AREA and kind == "disarmed":
-            started = self._open.pop(area, None)
-            if started is not None:
+            started = self._open.get(area)
+            if started and not (
+                # Older than this period, so it's the disarm of the one before.
+                (late or started["description"] == _START_UNKNOWN)
+                and _when(parsed) < datetime.fromisoformat(started["start"])
+            ):
+                del self._open[area]
                 self._entries.append(
                     {**started, "end": when, "description": f"{started['description']}\n{parsed.event.text}"}
                 )
+            else:
+                return self._correct_end(area, parsed)
         elif kind in ("alarm", "failed_to_arm") or parsed.kind == KIND_EMERGENCY:
             label = {"alarm": "Alarm", "failed_to_arm": "Failed to arm"}.get(kind, kind.capitalize())
             self._entries.append(
@@ -226,6 +235,24 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
             )
         else:
             return False
+        return True
+
+    def _correct_end(self, area: str, parsed: ParsedEvent) -> bool:
+        """Put a disarm read late in the period that _reconcile had to end without it."""
+        last = next(
+            (e for e in reversed(self._entries) if e["area"] == area and e["summary"].startswith(f"{area} armed")),
+            None,
+        )
+        if (
+            last is None
+            or not last["description"].endswith(_END_UNKNOWN)
+            or not datetime.fromisoformat(last["start"])
+            <= _when(parsed)
+            <= datetime.fromisoformat(last["end"]) + CLOCK_SLACK
+        ):
+            return False
+        last["end"] = _when(parsed).isoformat()
+        last["description"] = last["description"].removesuffix(_END_UNKNOWN) + parsed.event.text
         return True
 
     def _all(self) -> list[CalendarEvent]:

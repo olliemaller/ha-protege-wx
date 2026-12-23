@@ -102,6 +102,8 @@ _STALE_SECONDS = 120
 # failure to arm that happened while Home Assistant was restarting isn't lost.
 # After an outage they count as history only when older than this.
 _REPLAY_SECONDS = 600
+# The controller's clock may be this far from ours before a time isn't believed.
+CLOCK_SLACK = timedelta(minutes=3)
 _REPLAY_TYPES = {(KIND_AREA, "alarm"), (KIND_AREA, "failed_to_arm"), (KIND_DOOR, "forced_open")}
 # After an outage the newest page may all be new; read back this many pages to
 # find where we left off.

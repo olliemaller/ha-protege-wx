@@ -2,7 +2,7 @@
 cause, delay countdown, zone last-triggered and person last-seen."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import partial
 from typing import Any
 
@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 from . import ProtegeConfigEntry
 from .compat import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
-from .coordinator import AreaInfo, InputInfo, ProtegeCoordinator
+from .coordinator import CLOCK_SLACK, AreaInfo, InputInfo, ProtegeCoordinator
 from .entity import ProtegeEntity
 
 PARALLEL_UPDATES = 0
@@ -322,7 +322,7 @@ async def _setup_people(
         now = dt_util.utcnow()
         when = coordinator.controller_time_utc(parsed.event.time)
         # A new line is minutes old at most: further out, the controller's clock is wrong.
-        if when is None or when > now or (not late and now - when > timedelta(minutes=3)):
+        if when is None or when > now or (not late and now - when > CLOCK_SLACK):
             when = now
         people[name] = {
             "time": when.isoformat(),

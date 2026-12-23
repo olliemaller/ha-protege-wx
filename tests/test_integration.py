@@ -3010,6 +3010,75 @@ def _refuse_log(monkeypatch) -> None:
     monkeypatch.setattr(coord.ProtegeClient, "events", refused)
 
 
+@pytest.mark.parametrize("restart", [False, True])
+async def test_calendar_names_a_disarm_read_after_the_period_ended(
+    hass: HomeAssistant, controller, monkeypatch, restart: bool
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    read = coord.ProtegeClient.events
+    _refuse_log(monkeypatch)
+    controller.clock += coord.timedelta(seconds=30)
+    _arm(controller, 0, "Area Alarm Disarmed By User Sam Citizen")
+    disarmed = controller.clock
+    if restart:
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    for _ in range(3):
+        await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "not in the log" in period.description
+    monkeypatch.setattr(coord.ProtegeClient, "events", read)
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Sam Citizen" in period.description and "not in the log" not in period.description
+    assert period.end.replace(tzinfo=None) == disarmed
+    assert _state(hass, HISTORY) == "off"
+
+
+async def test_calendar_sorts_out_a_disarm_and_arming_read_late(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    """The disarm is the first period's, not the one open now."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    read = coord.ProtegeClient.events
+    _refuse_log(monkeypatch)
+    controller.clock += coord.timedelta(seconds=30)
+    _arm(controller, 0, "Area Alarm Disarmed By User Sam Citizen")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    _at(controller, 0.1)
+    _arm(controller, 128, "Area Alarm Stay Armed By User Sam Citizen")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    monkeypatch.setattr(coord.ProtegeClient, "events", read)
+    await _refresh(hass, entry)
+    first, second = await _calendar(hass)
+    assert "Jane" in first.summary and "Disarmed By User Sam" in first.description
+    assert "Sam" in second.summary
+    assert not any("not in the log" in p.description for p in (first, second))
+    assert _state(hass, HISTORY) == "on"
+
+
+async def test_calendar_ignores_a_live_disarm_from_before_an_unknown_start(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    controller.log("Input Living Opened")
+    _arm(controller, 128)
+    await _setup(hass, entry)
+    _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    _at(controller, 1)
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert period.summary == "Alarm armed" and "Sam" not in period.description
+    assert _state(hass, HISTORY) == "on"
+
+
 async def test_calendar_keeps_periods_when_the_area_list_cant_be_read(
     hass: HomeAssistant, controller, monkeypatch
 ) -> None:

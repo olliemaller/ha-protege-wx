@@ -67,8 +67,19 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         self._entries = list(data.get("entries", []))[-MAX_ENTRIES:]
         self._open = dict(data.get("open", {}))
         # What the log says happened while Home Assistant wasn't running.
-        if [p for p in self.coordinator.history if self._record_late(p)]:
-            self._save()
+        for parsed in self.coordinator.history:
+            self._record_late(parsed)
+        # The disarm may be too far back in the log to have been read.
+        for name in list(self._open):
+            area = self.coordinator.site.area_by_name(name)
+            status = self.coordinator.data.areas.get(area.id) if area else None
+            if status and status.known and not status.is_armed_or_arming:
+                item = self._open.pop(name)
+                note = "Disarmed while Home Assistant wasn't watching; the time is when it noticed"
+                self._entries.append(
+                    {**item, "end": dt_util.now().isoformat(), "description": f"{item['description']}\n{note}"}
+                )
+        self._save()
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

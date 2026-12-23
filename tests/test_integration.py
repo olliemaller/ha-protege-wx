@@ -2798,6 +2798,29 @@ async def test_calendar_is_saved_before_a_reload(hass: HomeAssistant, controller
     assert len(await _calendar(hass)) == 1
 
 
+async def test_calendar_ends_a_period_whose_disarm_left_the_log(hass: HomeAssistant, controller) -> None:
+    """The first read after a start is one page, which other lines soon fill."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.state.events.clear()  # its disarm is newer than what follows
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.state.areas[16][1] = 128
+    await _refresh(hass, entry)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "on"  # still armed
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    controller.state.areas[16][1] = 0
+    controller.state.events.clear()
+    controller.log("Input Living Opened")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary and "wasn't watching" in period.description
+    assert _state(hass, HISTORY) == "off"
+
+
 def test_all_areas_state() -> None:
     from types import SimpleNamespace
 

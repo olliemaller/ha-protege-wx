@@ -24,6 +24,7 @@ Needs the next aioprotegewx release: raise the pin in `manifest.json` before rel
 - Fixed: arming an area that was already armed (home to away, say) wiped the first period from the alarm history calendar. It now ends where the new one starts.
 - Fixed: the alarm history calendar missed whatever happened while Home Assistant was restarting or the controller was unreachable, so an area disarmed then showed as armed from there on. It now catches up from the controller's log. Automations still get only news.
 - Fixed: the alarm history calendar lost what was added in the last 5 seconds before a reload of the integration.
+- Fixed: if an area was disarmed while Home Assistant was restarting and the log had already moved on, the alarm history calendar showed it as armed until the next arming. The period now ends at the restart, with a note that the exact time isn't known.
 
 ## 0.13.0
 

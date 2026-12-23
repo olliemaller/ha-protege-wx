@@ -2772,6 +2772,7 @@ async def test_calendar_catches_up_after_a_restart(hass: HomeAssistant, controll
     assert await hass.config_entries.async_unload(entry.entry_id)
     controller.log("Area Alarm Disarmed By User Sam Citizen")
     controller.log("Area Alarm Armed By User Sam Citizen")
+    controller.state.areas[16][1] = 128
     for _ in range(2):  # reading the same page again adds nothing
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -2780,6 +2781,21 @@ async def test_calendar_catches_up_after_a_restart(hass: HomeAssistant, controll
         assert "Sam" in second.summary
         assert _state(hass, HISTORY) == "on"
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_calendar_is_saved_before_a_reload(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.state.areas[16][1] = 128
+    await _refresh(hass, entry)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    controller.state.events.clear()  # the log has moved on
+    controller.log("Input Living Opened")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(await _calendar(hass)) == 1
 
 
 def test_all_areas_state() -> None:

@@ -75,13 +75,20 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         self.async_on_remove(self.coordinator.async_add_event_listener(self._on_event))
         self.async_on_remove(self.coordinator.async_add_late_listener(self._on_late))
 
+    async def async_will_remove_from_hass(self) -> None:
+        await super().async_will_remove_from_hass()
+        await self._store.async_save(self._data())  # a reload reads it before a delayed save
+
     @property
     def available(self) -> bool:
         return True  # history is still worth reading while the controller is away
 
     def _save(self) -> None:
         self._entries = self._entries[-MAX_ENTRIES:]
-        self._store.async_delay_save(lambda: {"entries": self._entries, "open": self._open}, 5)
+        self._store.async_delay_save(self._data, 5)
+
+    def _data(self) -> dict[str, Any]:
+        return {"entries": self._entries, "open": self._open}
 
     @callback
     def _on_event(self, parsed: ParsedEvent) -> None:

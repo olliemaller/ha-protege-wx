@@ -90,6 +90,11 @@ async def _refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await hass.async_block_till_done()
 
 
+def _only_manual_polls(coordinator, monkeypatch) -> None:
+    """On a slow machine the one-second poll would add polls to the test's own."""
+    monkeypatch.setattr(coordinator, "_schedule_refresh", lambda: None)
+
+
 def _state(hass: HomeAssistant, entity_id: str) -> str:
     return hass.states.get(entity_id).state
 
@@ -1959,7 +1964,9 @@ async def test_late_logbook_lines_say_when(hass: HomeAssistant, controller) -> N
     late = controller.clock - timedelta(minutes=5)
     controller.state.events.append(f"{late:%a %d/%m/%Y %H:%M:%S} Door Gate Locked By Home Assistant")
     await _refresh(hass, entry)
-    assert logged and logged[-1].data["message"] == f"locked by Home Assistant (at {late:%H:%M})"
+    message = logged[-1].data["message"]
+    assert message.startswith("locked by Home Assistant (at ")
+    assert message.endswith(f"{late:%H:%M})")  # with the date first, just after midnight
 
 
 async def test_failed_stay_arm_names_only_stay_zones(hass: HomeAssistant, controller) -> None:
@@ -2839,13 +2846,14 @@ async def test_user_flow_warns_when_area_status_is_refused(hass: HomeAssistant, 
 
 @pytest.mark.parametrize("refusal", ["Command failed (8)", "FAIL", ""])
 async def test_one_refused_status_read_keeps_the_last_readings(
-    hass: HomeAssistant, controller, refusal: str
+    hass: HomeAssistant, controller, monkeypatch, refusal: str
 ) -> None:
     """A busy "command failed (8)", "FAIL" or empty reply mustn't flip the areas to unavailable."""
     controller.refusal = refusal
     entry = _entry(controller)
     await _setup(hass, entry)
     coordinator = entry.runtime_data.coordinator
+    _only_manual_polls(coordinator, monkeypatch)
     assert _state(hass, ALARM) == "disarmed"
 
     controller.refuse_status.add("GXT_AREAS_TBL")

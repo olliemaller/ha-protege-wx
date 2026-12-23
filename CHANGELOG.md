@@ -9,6 +9,7 @@
 - Fixed: the **door unlock schedule** blueprint left the door unlocked if the controller was offline, or the lock command failed, when the schedule ended. It now locks the door when the controller is back, and tries again every 30 seconds until it's locked. **Import the blueprint again to get this.**
 - Fixed: turning a door's **Hold open** switch off locks the door when its state isn't known, instead of doing nothing.
 - Fixed: one empty or `FAIL` reply to a status read made every area, zone or door unavailable for a moment. The last readings are now kept for up to two such replies in a row, as they already were for a "command failed" reply.
+- Fixed: old event-log lines could be sent to automations as if they had just happened: everything on the first page when the first read after a start came back empty, and whatever happened during an outage of more than 2 minutes when nothing newer followed. They're now kept as history (duress, panic and medical alarms are still always announced).
 - Changed: a command that fails now says "The command wasn't confirmed" with the reason, because with a lost reply the controller may have run it.
 
 ## 0.13.0

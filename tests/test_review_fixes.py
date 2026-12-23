@@ -22,7 +22,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.protege_wx import coordinator as coord
-from custom_components.protege_wx.const import DOMAIN
+from custom_components.protege_wx.const import DOMAIN, EVENT_LOG
 from custom_components.protege_wx.users import make_user
 
 from .test_coverage import _entity, no_details  # noqa: F401 - fixture
@@ -559,3 +559,63 @@ async def test_hold_open_off_locks_a_door_in_an_unknown_state(hass: HomeAssistan
     entry.runtime_data.coordinator.data.doors.pop(0)
     await _entity(hass, HOLD_OPEN).async_turn_off()
     assert _door_commands(controller) == [0]
+
+
+# ── safety fixes: old events ────────────────────────────────────────────────
+
+
+async def test_an_empty_first_read_does_not_make_the_history_news(hass: HomeAssistant, controller) -> None:
+    controller.clock -= timedelta(hours=3)
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    controller.clock += timedelta(hours=3)
+    controller.deny_events = True  # the first reads are refused or empty
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    await _refresh(hass, entry)
+    events = async_capture_events(hass, EVENT_LOG)
+    controller.deny_events = False
+    await _refresh(hass, entry)
+    assert not events
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert [e.data["type"] for e in events] == ["armed"]
+
+
+async def test_events_from_early_in_a_quiet_outage_are_history(
+    hass: HomeAssistant, controller, freezer
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data.coordinator
+    events = async_capture_events(hass, EVENT_LOG)
+    # Nobody reads the log for 3 hours; the only line is from the first minute.
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    freezer.tick(timedelta(hours=3))
+    controller.clock += timedelta(hours=3)
+    await _refresh(hass, entry)
+    assert not events and not coordinator.clock_drift
+    assert coordinator.history[-1].by == "Jane Citizen"  # kept as history
+
+    # After another gap, something that has only just happened is still news.
+    freezer.tick(timedelta(hours=1))
+    controller.clock += timedelta(hours=1)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert [e.data["type"] for e in events] == ["armed"]
+
+
+async def test_events_after_an_outage_allow_for_the_controllers_clock(
+    hass: HomeAssistant, controller, freezer
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.clock -= timedelta(minutes=30)  # the controller's clock is slow
+    for _ in range(3):
+        controller.log("Input Kitchen Opened")
+        await _refresh(hass, entry)
+    events = async_capture_events(hass, EVENT_LOG)
+    freezer.tick(timedelta(hours=1))
+    controller.clock += timedelta(hours=1)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert [e.data["type"] for e in events] == ["armed"]

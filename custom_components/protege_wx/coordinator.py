@@ -93,8 +93,9 @@ _LOGGER = logging.getLogger(__name__)
 _FULL_REFRESH_KINDS = {KIND_DOOR, KIND_ACCESS, KIND_TROUBLE}
 # Keep this many event keys to recognise lines already seen.
 _SEEN_LIMIT = 500
-# Events older than this (by the controller's clock, relative to the newest line
-# read) are history after an outage, not news: kept, but not sent to automations.
+# Events older than this are history after an outage, not news: kept, but not sent
+# to automations. By the controller's clock: older than the newest line read or,
+# when the log went unread for longer than this, than the controller's time now.
 _STALE_SECONDS = 120
 # On the first read after a start or restart, these events from the last few
 # minutes are still announced (marked replayed), so an alarm, duress or failure
@@ -494,6 +495,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         self._seen: set[tuple[Any, ...]] = set()
         self._seen_order: deque[tuple[Any, ...]] = deque()
         self._events_primed = False
+        self._events_read_at: datetime | None = None
         # id() of events announced late on the first read; each is removed
         # once dispatched, so ids can't be reused by later events.
         self._replayed: set[int] = set()
@@ -733,6 +735,14 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
 
     def _commit_events(self, fresh: list[tuple[tuple[Any, ...], ProtegeEvent]]) -> list[ParsedEvent]:
         """Mark lines as seen; return the meaningful ones that are news."""
+        read_at = dt_util.utcnow()
+        # After a gap, even the newest line may be from long ago.
+        gap = (
+            self._events_read_at is not None
+            and (read_at - self._events_read_at).total_seconds() > _STALE_SECONDS
+        )
+        if not self._last_page_empty:
+            self._events_read_at = read_at
         for key, _ in fresh:
             self._seen.add(key)
             self._seen_order.append(key)
@@ -741,6 +751,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         parsed = [self.parser.parse(event) for _, event in fresh]
         meaningful = [p for p in parsed if p.kind != KIND_NOISE]
         if not self._events_primed:
+            if self._last_page_empty:
+                return []  # not read yet: the first page that is will be the history
             # The first page is history, not news: keep it for context only,
             # except alarms, emergencies and failures to arm from the last few
             # minutes, which happened while Home Assistant wasn't watching.
@@ -764,6 +776,9 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         if not times:
             return meaningful
         newest = max(times)
+        if gap:
+            drift = statistics.median(self.clock_drift) if self.clock_drift else 0.0
+            newest = max(newest, dt_util.now().replace(tzinfo=None) + timedelta(seconds=drift))
         news = []
         for p in meaningful:
             if (
@@ -774,7 +789,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 self.history.append(p)  # caught up after an outage: not news
             else:
                 news.append(p)
-        if news and len(fresh) <= 3:
+        if news and len(fresh) <= 3 and not gap:
             # A line read within a poll of happening says how far the
             # controller's clock is from ours (controller time is local).
             local_now = dt_util.now().replace(tzinfo=None)

@@ -89,6 +89,8 @@ class ProtegeAlarmHistory(ProtegeEntity, CalendarEntity):
         by = f" by {who}" if who else ""
         kind = parsed.event_type
         if parsed.kind == KIND_AREA and kind == "armed":
+            if (before := self._open.get(area)) and before["start"] != when:
+                self._entries.append({**before, "end": when})  # armed in another mode now
             self._open[area] = {
                 "start": when,
                 "summary": f"{area} armed {parsed.mode or 'away'}{by}",

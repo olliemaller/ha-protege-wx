@@ -21,6 +21,7 @@ Needs the next aioprotegewx release: raise the pin in `manifest.json` before rel
 - Fixed: removing a controller that never came back left its "unreachable" Repair behind for good.
 - Fixed: when a controller came back but refused the login, the "unreachable" Repair stayed next to the request for a new password.
 - Fixed: the alarm history calendar went off while an area was still armed, as soon as an alarm, a failure to arm or another area's period had started later and ended.
+- Fixed: arming an area that was already armed (home to away, say) wiped the first period from the alarm history calendar. It now ends where the new one starts.
 
 ## 0.13.0
 

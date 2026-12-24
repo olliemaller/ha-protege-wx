@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Needs the next aioprotegewx release: raise the pin in `manifest.json` before releasing this.
+Needs aioprotegewx 0.2.0.
 
 - Security: a command (unlock, disarm, arm...) is no longer sent a second time when the controller's reply is lost or can't be read, because it may already have run (aioprotegewx). You get an error instead; check the door or area before trying again.
 - Security: disarming an area now also stops its **Arm when ready**. Before, the wait carried on, so the area armed as soon as the last door closed behind whoever had just disarmed it. This covers the alarm panel, the all-areas panel, `protege_wx.disarm_all`, voice, notification buttons, Alarmo, and a disarm at a keypad, a reader or by a schedule. The wait ends as `cancelled`.

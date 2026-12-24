@@ -32,7 +32,7 @@
     "custom_components.protege_wx"
   ],
   "requirements": [
-    "aioprotegewx==0.1.7"
+    "aioprotegewx==0.2.0"
   ],
   "version": "0.13.0"
 }

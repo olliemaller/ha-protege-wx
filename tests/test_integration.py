@@ -495,8 +495,8 @@ async def test_doors_bypass_outputs(hass: HomeAssistant, controller) -> None:
     await hass.services.async_call(DOMAIN, "unlock_door", {"entity_id": "lock.front_door", "hold_open": True}, blocking=True)
     assert _state(hass, "switch.front_door_hold_open") == "on"
 
-    await hass.services.async_call(DOMAIN, "bypass", {"entity_id": "binary_sensor.study", "mode": "permanent"}, blocking=True)
-    assert _state(hass, "select.study_bypass") == "permanent"
+    await hass.services.async_call(DOMAIN, "bypass", {"entity_id": "binary_sensor.office", "mode": "permanent"}, blocking=True)
+    assert _state(hass, "select.office_bypass") == "permanent"
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN, "bypass", {"entity_id": "binary_sensor.alarm_ready_to_arm", "mode": "none"}, blocking=True
@@ -904,7 +904,7 @@ async def test_bypass_needs_pin_while_armed(hass: HomeAssistant, controller) -> 
     entry = _entry(controller, users=[make_user("Alex", "1234")], code_arm_required=False)
     await _setup(hass, entry)
     # Disarmed: bypassing from the select is fine.
-    await hass.services.async_call("select", "select_option", {"entity_id": "select.study_bypass", "option": "temporary"}, blocking=True)
+    await hass.services.async_call("select", "select_option", {"entity_id": "select.office_bypass", "option": "temporary"}, blocking=True)
     await hass.services.async_call("alarm_control_panel", "alarm_arm_home", {"entity_id": ALARM}, blocking=True)
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call("select", "select_option", {"entity_id": "select.kitchen_bypass", "option": "temporary"}, blocking=True)
@@ -1063,12 +1063,12 @@ async def test_open_zones_sensor(hass: HomeAssistant, controller) -> None:
     sensor = "sensor.alarm_open_zones"
     assert _state(hass, sensor) == "0"
     controller.open_input(3)  # Living: a stay zone
-    controller.open_input(5)  # Up Passage: armed in both modes
+    controller.open_input(5)  # Hallway: armed in both modes
     await _refresh(hass, entry)
     state = hass.states.get(sensor)
     assert state.state == "2"
-    assert state.attributes["zones"] == ["Living", "Up Passage"]
-    assert state.attributes["zones_home"] == ["Up Passage"]
+    assert state.attributes["zones"] == ["Living", "Hallway"]
+    assert state.attributes["zones_home"] == ["Hallway"]
     assert state.attributes["ready_away"] is False and state.attributes["ready_home"] is False
 
 
@@ -1368,14 +1368,14 @@ async def test_alarm_cause(hass: HomeAssistant, controller) -> None:
     controller.state.areas[16] = [128, 128, 8, 0]
     await _refresh(hass, entry)
     controller.open_input(5)
-    controller.log("Input Up Passage Opened")
+    controller.log("Input Hallway Opened")
     controller.state.areas[16] = [128, 128, 9, 0]  # alarm
     await _refresh(hass, entry)
     assert _state(hass, ALARM) == "triggered"
-    assert _state(hass, sensor) == "Up Passage"
+    assert _state(hass, sensor) == "Hallway"
     controller.state.inputs[5][0] = 0
     await _refresh(hass, entry)
-    assert _state(hass, sensor) == "Up Passage"  # kept until disarmed
+    assert _state(hass, sensor) == "Hallway"  # kept until disarmed
     controller.state.areas[16] = [128, 0, 0, 0]
     await _refresh(hass, entry)
     assert _state(hass, sensor) == "none"
@@ -1722,7 +1722,7 @@ async def test_voice_questions(hass: HomeAssistant, controller) -> None:
     controller.open_input(3)
     controller.open_input(5)
     await _refresh(hass, entry)
-    assert await _ask(hass, "can i arm the house") == "Not yet: Living and Up Passage are open."
+    assert await _ask(hass, "can i arm the house") == "Not yet: Living and Hallway are open."
     assert await _ask(hass, "Who came in last?") == "Nobody has come in with a card or PIN that I know of."
     controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
     await _refresh(hass, entry)
@@ -1884,7 +1884,7 @@ async def test_blueprint_failed_arm_force(hass: HomeAssistant, controller) -> No
         await hass.services.async_call("alarm_control_panel", "alarm_arm_away", {"entity_id": ALARM}, blocking=True)
     await _settle(hass)
     message = next(m for m in sent if "didn't arm" in m["message"])
-    assert message["message"] == "Alarm didn't arm: Up Passage is open."
+    assert message["message"] == "Alarm didn't arm: Hallway is open."
     titles = [a["title"] for a in message["data"]["actions"]]
     assert titles == ["Retry when closed", "Force arm away"]
     await _press(hass, message["data"]["actions"][1]["action"])
@@ -1944,13 +1944,13 @@ async def test_failed_stay_arm_names_only_stay_zones(hass: HomeAssistant, contro
     entry = _entry(controller)
     await _setup(hass, entry)
     controller.open_input(3)  # Living: not armed in stay
-    controller.open_input(5)  # Up Passage: armed in stay
+    controller.open_input(5)  # Hallway: armed in stay
     await _refresh(hass, entry)
     coordinator = entry.runtime_data.coordinator
     failure = ParsedEvent(ProtegeEvent(None, "Area Alarm Failure To ARM By Home Assistant"), KIND_AREA, "Alarm", "failed_to_arm")
-    assert coordinator.zones_behind_failure(failure, []) == ["Living", "Up Passage"]
+    assert coordinator.zones_behind_failure(failure, []) == ["Living", "Hallway"]
     coordinator.arm_attempts[16] = ("stay", time.monotonic())
-    assert coordinator.zones_behind_failure(failure, []) == ["Up Passage"]
+    assert coordinator.zones_behind_failure(failure, []) == ["Hallway"]
 
 
 
@@ -2112,14 +2112,14 @@ async def test_arm_when_ready_waits_for_zones(hass: HomeAssistant, controller) -
     entry = _entry(controller)
     await _setup(hass, entry)
     results = async_capture_events(hass, "protege_wx_arm_when_ready")
-    controller.open_input(5)  # Up Passage: armed in every mode
+    controller.open_input(5)  # Hallway: armed in every mode
     await _refresh(hass, entry)
 
     await hass.services.async_call("switch", "turn_on", {"entity_id": WAIT_SWITCH}, blocking=True)
     assert _state(hass, WAIT_SWITCH) == "on"
     assert _state(hass, ALARM) == "disarmed"
     attributes = hass.states.get(WAIT_SWITCH).attributes
-    assert attributes["mode"] == "away" and attributes["open_zones"] == ["Up Passage"]
+    assert attributes["mode"] == "away" and attributes["open_zones"] == ["Hallway"]
 
     controller.state.inputs[5][0] = 0  # closed
     await _refresh(hass, entry)
@@ -2170,7 +2170,7 @@ async def test_arm_when_ready_cancel_and_time_limit(hass: HomeAssistant, control
     await hass.async_block_till_done()
     assert _state(hass, WAIT_SWITCH) == "off"
     assert results[-1].data["result"] == "timed_out"
-    assert results[-1].data["open_zones"] == ["Up Passage"]
+    assert results[-1].data["open_zones"] == ["Hallway"]
     assert _state(hass, ALARM) == "disarmed"
 
 
@@ -2311,7 +2311,7 @@ async def test_condition_ready_to_arm(hass: HomeAssistant, controller) -> None:
     hass.bus.async_fire("protege_test_go")
     await hass.async_block_till_done()
     assert len(fired) == 1
-    controller.open_input(5)  # Up Passage: armed for home too
+    controller.open_input(5)  # Hallway: armed for home too
     await _refresh(hass, entry)
     hass.bus.async_fire("protege_test_go")
     await hass.async_block_till_done()

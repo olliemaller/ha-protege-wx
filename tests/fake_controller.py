@@ -6,7 +6,7 @@ behaves like the real controller seen on 25 Oct 2026:
 
 * an Away or Instant arm with a non-bypassed zone open fails with
   "Input X Opened" + "Area Alarm Failure To ARM By Home Assistant";
-* a Stay arm ignores Stay-type zones (Study, Living, Kitchen, Garage, Foyer);
+* a Stay arm ignores Stay-type zones (Office, Living, Kitchen, Garage, Entry);
 * force arming bypasses open zones;
 * every action is written to an event log with the real line formats.
 """
@@ -24,8 +24,8 @@ NAMES = {
     "GXT_AREAS_TBL": {0: "System Area", 16: "Alarm"},
     "GXT_DOORS_TBL": {0: "Front Door", 1: "Gate"},
     "GXT_INPUTS_TBL": {
-        0: "Garage", 1: "Foyer", 2: "Study", 3: "Living", 4: "Kitchen",
-        5: "Up Passage", 6: "Master Bedroom", 7: "Controller Input 8",
+        0: "Garage", 1: "Entry", 2: "Office", 3: "Living", 4: "Kitchen",
+        5: "Hallway", 6: "Bedroom", 7: "Controller Input 8",
     },
     "GXT_TROUBLEINPUTS_TBL": {
         217: "System Restarted", 225: "Analog Expander 1 Mains Failure",

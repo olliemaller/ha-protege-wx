@@ -756,7 +756,7 @@ def test_night_mode_falls_back_to_off() -> None:
 async def _waiting(hass: HomeAssistant, controller):
     entry = _entry(controller)
     await _setup(hass, entry)
-    controller.open_input(5)  # Up Passage: open in every mode
+    controller.open_input(5)  # Hallway: open in every mode
     await _refresh(hass, entry)
     waits = entry.runtime_data.arm_when_ready
     panel = _panel(hass)
@@ -1145,7 +1145,7 @@ async def test_fault_sensor_unknowns(hass: HomeAssistant, controller) -> None:
     troubles.clear()
     assert _entity(hass, FAULT).is_on is None
     entry.runtime_data.coordinator.data.inputs.pop(1)
-    assert _entity(hass, "binary_sensor.foyer").extra_state_attributes == {}
+    assert _entity(hass, "binary_sensor.entry").extra_state_attributes == {}
 
 
 class _DoorPositionController(FakeController):
@@ -1247,7 +1247,7 @@ async def test_coordinator_odds_and_ends(hass: HomeAssistant, controller, caplog
     await _setup(hass, entry)
     coordinator = entry.runtime_data.coordinator
     site = coordinator.site
-    assert site.input_by_name("Study").id == 2
+    assert site.input_by_name("Office").id == 2
     assert site.input_by_name("Nowhere") is None
 
     assert coordinator.input_area_armed(99) is True  # unknown input: assume armed

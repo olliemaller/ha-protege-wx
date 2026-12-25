@@ -430,7 +430,7 @@ async def test_removing_the_entry_deletes_its_storage(hass: HomeAssistant, contr
         hass, DOMAIN, f"{ISSUE_EMERGENCY}_{entry.entry_id}", is_fixable=False,
         severity=ir.IssueSeverity.ERROR, translation_key="emergency",
     )
-    hass.data[DOMAIN][("people", entry.entry_id)] = (0, {})
+    assert ("people", entry.entry_id) in hass.data[DOMAIN]
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert ("people", entry.entry_id) not in hass.data.get(DOMAIN, {})
@@ -1189,28 +1189,31 @@ def test_pin_guard_forgets_old_failures() -> None:
     guard = coord.PinGuard()
     with patch.object(coord.time, "time", return_value=1000.0):
         guard.record_failure()
-    with patch.object(coord.time, "time", return_value=1000.0 + guard.WINDOW + 1):
+    with patch.object(coord.time, "time", return_value=1000.0 + guard.DAY + 1):
         guard.record_failure()
     assert len(guard._failures) == 1
 
 
-def test_pin_guard_lockout_doubles_up_to_a_cap_and_a_right_pin_resets_it() -> None:
+def test_pin_guard_lockout_doubles_up_to_a_cap_and_a_quiet_day_resets_it() -> None:
     guard = coord.PinGuard()
     now = 1000.0
     lockouts = []
     for _ in range(10):
+        found = []
         with patch.object(coord.time, "time", return_value=now):
-            found = [guard.record_failure() for _ in range(guard.MAX_FAILURES)]
-        assert found[:-1] == [None] * (guard.MAX_FAILURES - 1)
+            while not found or found[-1] is None:
+                found.append(guard.record_failure())
+        # 5 at a time, until the day's 20 are used up: then every wrong one locks.
+        assert len(found) == (guard.MAX_FAILURES if len(lockouts) < 4 else 1)
         lockouts.append(found[-1])
         with patch.object(coord.time, "time", return_value=now + 1), pytest.raises(ServiceValidationError):
             guard.check_allowed()
         now += found[-1] + 1
         with patch.object(coord.time, "time", return_value=now):
             guard.check_allowed()  # over
-    assert lockouts[:4] == [300.0, 600.0, 1200.0, 2400.0]
+    assert lockouts[:5] == [300.0, 600.0, 1200.0, 2400.0, 3600.0]
     assert lockouts[-1] == guard.MAX_LOCKOUT
-    guard.record_success()
+    now += guard.DAY + 1
     with patch.object(coord.time, "time", return_value=now):
         assert [guard.record_failure() for _ in range(guard.MAX_FAILURES)][-1] == guard.LOCKOUT
 

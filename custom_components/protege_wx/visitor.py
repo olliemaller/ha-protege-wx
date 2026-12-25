@@ -16,9 +16,11 @@ unlocked on purpose.
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from aioprotegewx import ProtegeAuthError, ProtegeCommandError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
@@ -75,7 +77,7 @@ class VisitorUnlocks:
         self._latched: dict[int, bool | None] = {}
         # Door -> number of the last poll started before the unlock command
         # finished. Door readings from that poll or earlier are stale.
-        self._after: dict[int, int] = {}
+        self._after: dict[int, float] = {}
         # Newest door reading handled, so an older poll finishing late can't
         # undo it.
         self._seen_poll = 0
@@ -118,15 +120,43 @@ class VisitorUnlocks:
         await self._store.async_save(self._data())
 
     async def async_unlock(self, door_id: int, minutes: int) -> None:
-        """Latch the door open now and lock it again after ``minutes``."""
-        await self.coordinator.client.unlock_door(door_id, latched=True)
+        """Latch the door open now and lock it again after ``minutes``.
+
+        The re-lock is saved before the door is asked to unlock: if the reply is
+        lost, or Home Assistant stops, the door may be latched all the same.
+        """
+        previous = self.until.get(door_id)
         when = dt_util.utcnow() + timedelta(minutes=minutes)
         self.until[door_id] = when
-        # Readings already under way say "not latched": wait for a fresh one.
-        self._after[door_id] = self.coordinator.polls_started
-        self._latched[door_id] = None
+        self._after[door_id] = math.inf  # no reading counts until the unlock is over
         self._schedule(door_id, when)
-        self._save()
+        await self._store.async_save(self._data())
+        refused = False
+        try:
+            await self.coordinator.client.unlock_door(door_id, latched=True)
+        except (ProtegeCommandError, ProtegeAuthError):
+            refused = True
+            # Definitely refused, so there's nothing new to lock (unless another
+            # visitor unlock of this door has started meanwhile).
+            if self.until.get(door_id) == when:
+                if previous is None:
+                    self.cancel(door_id)
+                else:
+                    self.until[door_id] = previous
+                    self._schedule(door_id, previous)
+                    self._save()
+            raise
+        finally:
+            # Readings already under way say "not latched": wait for a fresh one.
+            self._after[door_id] = self.coordinator.polls_started
+            self._latched[door_id] = None
+            if not refused and door_id not in self.until:
+                # A lock sent before this unlock finished meanwhile and cancelled
+                # the re-lock, but the door has been unlocked since.
+                self.until[door_id] = when
+                if self._remove_listener:  # not unloaded: then the next setup locks it
+                    self._schedule(door_id, when)
+                await self._store.async_save(self._data())
 
     async def async_relock_all(self) -> None:
         """Lock every door still held for a visitor (on unload). A door that
@@ -154,14 +184,18 @@ class VisitorUnlocks:
             self._save()
             self.coordinator.async_update_listeners()
 
-    async def _lock_if_latched(self, door_id: int) -> None:
+    async def _lock_if_latched(self, door_id: int, due: datetime | None = None) -> None:
         # Read the door now rather than trust the last poll. Still latched (or
         # unknown): lock it. Already locked: leave it.
         status = (await self.coordinator.client.door_status()).get(door_id)
+        if due and self.until.get(door_id) != due:
+            return  # cancelled, or unlocked for another visitor, during the read
         if status is None or status.is_latched is not False:
             await self.coordinator.client.lock_door(door_id)
 
     def _locked(self, door_id: int) -> None:
+        if cancel := self._timers.pop(door_id, None):
+            cancel()
         self.until.pop(door_id, None)
         self._clear_issue(door_id)
         self._save()
@@ -170,8 +204,8 @@ class VisitorUnlocks:
         return f"{ISSUE_VISITOR_RELOCK}_{self.coordinator.config_entry.entry_id}_{door_id}"
 
     def _clear_issue(self, door_id: int) -> None:
-        if self._failures.pop(door_id, 0) >= VISITOR_RELOCK_ATTEMPTS:
-            ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(door_id))
+        self._failures.pop(door_id, None)  # empty after a reload, but the issue isn't
+        ir.async_delete_issue(self.hass, DOMAIN, self._issue_id(door_id))
 
     def _relock_failed(self, door_id: int) -> None:
         self._failures[door_id] = self._failures.get(door_id, 0) + 1
@@ -196,14 +230,18 @@ class VisitorUnlocks:
 
         async def _relock(_now: datetime) -> None:
             self._timers.pop(door_id, None)
+            due = self.until.get(door_id)
             try:
-                await self._lock_if_latched(door_id)
+                await self._lock_if_latched(door_id, due)
             except Exception:  # noqa: BLE001 - try again shortly
+                if self.until.get(door_id) != due:
+                    return  # no longer this timer's to lock
                 _LOGGER.warning("Couldn't lock door %s after a visitor unlock; retrying", door_id)
                 self._relock_failed(door_id)
                 self._schedule(door_id, dt_util.utcnow() + timedelta(seconds=30))
                 return
-            self._locked(door_id)
+            if self.until.get(door_id) == due:
+                self._locked(door_id)
             await self.coordinator.async_refresh_all()
 
         self._timers[door_id] = async_track_point_in_utc_time(
@@ -224,8 +262,6 @@ class VisitorUnlocks:
             latched = status.is_latched
             if door_id in self.until and self._latched.get(door_id) is True and latched is False:
                 # Locked by someone else before the time was up.
-                if cancel := self._timers.pop(door_id, None):
-                    cancel()
                 self._locked(door_id)
             if latched is not None:
                 self._latched[door_id] = latched

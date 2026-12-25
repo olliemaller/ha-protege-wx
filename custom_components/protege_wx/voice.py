@@ -23,6 +23,7 @@ from .describe import join_names
 if TYPE_CHECKING:
     from . import ProtegeConfigEntry
     from .alarm_control_panel import ProtegeArea
+    from .coordinator import ProtegeCoordinator
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -78,12 +79,17 @@ def _area_entities(entry: ProtegeConfigEntry) -> list[ProtegeArea]:
     ]
 
 
+def _stale(coordinator: ProtegeCoordinator, *tables: str) -> bool:
+    """Whether these readings were kept from before a failed or refused read."""
+    return coordinator.poll_failures > 0 or not coordinator.refusals.keys().isdisjoint(tables)
+
+
 def answer_armed(hass: HomeAssistant) -> str:
     parts = []
     for entry in _entries(hass):
         for area in _area_entities(entry):
             state = hass.states.get(area.entity_id)
-            if state is None or state.state in ("unavailable", "unknown"):
+            if _stale(entry.runtime_data.coordinator, "areas") or state is None or state.state in ("unavailable", "unknown"):
                 parts.append(f"I can't reach the {area.area.name} right now")
             else:
                 parts.append(f"The {area.area.name} is {_STATE_WORDS.get(state.state, state.state)}")
@@ -97,7 +103,9 @@ def answer_ready(hass: HomeAssistant) -> str:
         for area in _area_entities(entry):
             status = coordinator.data.areas.get(area.rec_id)
             name = area.area.name
-            if status is not None and status.is_armed_or_arming:
+            if _stale(coordinator, "areas", "inputs") or not area.available:
+                parts.append(f"I can't tell if the {name} is ready right now")
+            elif status is not None and status.is_armed_or_arming:
                 parts.append(f"The {name} is already armed")
             elif not coordinator.zones_known(area.rec_id, stay=False):
                 parts.append(f"I can't tell if the {name} is ready right now")
@@ -168,8 +176,8 @@ def _register(hass: HomeAssistant, sentences: list[str], handler: Any) -> CALLBA
             if details is None:
                 result: CALLBACK_TYPE = manager.register_trigger(sentences, handler)
                 return result
-            result = manager.register_trigger(details(sentences, handler))
-            return result
+            registered: CALLBACK_TYPE = manager.register_trigger(details(sentences, handler))
+            return registered
     try:
         from homeassistant.components.conversation import const as conversation_const
     except ImportError:

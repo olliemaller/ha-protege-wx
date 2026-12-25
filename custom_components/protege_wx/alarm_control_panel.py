@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Awaitable
 from typing import Any
 
 from aioprotegewx import AreaStatus
@@ -317,13 +318,23 @@ class ProtegeArea(ProtegeEntity, AlarmControlPanelEntity, RestoreEntity):
             self._requested = None
             raise
 
+    def cancel_arm_when_ready(self) -> None:
+        """Someone wants the area disarmed: don't arm it when the last zone closes."""
+        if waits := self.coordinator.config_entry.runtime_data.arm_when_ready:
+            waits.async_cancel(self)
+
+    async def _disarm(self, command: Awaitable[None]) -> None:
+        # First, so the area doesn't arm later even if the controller misses the disarm.
+        self.cancel_arm_when_ready()
+        await self._command(command)
+
     async def async_action(self, action: str, code: str | None, *, authorise: bool = True) -> None:
         """Disarm or arm ("disarm", "arm_away", "arm_home", "arm_night" or
         "arm_vacation"). ``authorise=False`` when the PIN was already checked."""
         if action == "disarm":
             if authorise:
                 await self._authorise(code, "disarm")
-            await self._command(self.coordinator.client.disarm_area(self.rec_id))
+            await self._disarm(self.coordinator.client.disarm_area(self.rec_id))
         elif action == "arm_away":
             await self._arm("away", False, code, authorise=authorise)
         elif action == "arm_home":
@@ -359,7 +370,7 @@ class ProtegeArea(ProtegeEntity, AlarmControlPanelEntity, RestoreEntity):
     async def async_service_disarm_all(self, code: str | None = None) -> None:
         """Disarm the area and its 24-hour part."""
         await self._authorise(code, "disarm")
-        await self._command(self.coordinator.client.disarm_all(self.rec_id))
+        await self._disarm(self.coordinator.client.disarm_all(self.rec_id))
 
     async def async_service_set_24_hour(self, armed: bool, code: str | None = None) -> None:
         """Arm or disarm only the area's 24-hour part."""
@@ -404,7 +415,7 @@ class ProtegeArea(ProtegeEntity, AlarmControlPanelEntity, RestoreEntity):
         """Follow another alarm (Alarmo): it has already checked the user."""
         self.coordinator.ha_actor[self.rec_id] = ("Alarmo", time.monotonic())
         if target == "disarmed":
-            await self._command(self.coordinator.client.disarm_area(self.rec_id))
+            await self._disarm(self.coordinator.client.disarm_area(self.rec_id))
         elif target == "home":
             if not self.area.stay_enabled:
                 raise ServiceValidationError(translation_domain=DOMAIN, translation_key="stay_off")
@@ -541,7 +552,11 @@ class ProtegeAllAreas(ProtegeEntity, AlarmControlPanelEntity):
         """Check the PIN once, then run the action on every area; report the
         first failure after trying them all."""
         if action == "disarm":
-            areas = [a for a in self._areas() if a.alarm_state != AlarmControlPanelState.DISARMED]
+            waits = self.coordinator.config_entry.runtime_data.arm_when_ready
+            areas = [
+                a for a in self._areas()
+                if a.alarm_state != AlarmControlPanelState.DISARMED or (waits and waits.waiting(a.rec_id))
+            ]
         else:  # leave areas already armed or arming alone
             areas = [a for a in self._areas() if a.alarm_state in (AlarmControlPanelState.DISARMED, None)]
         user = None

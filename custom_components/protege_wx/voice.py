@@ -168,8 +168,8 @@ def _register(hass: HomeAssistant, sentences: list[str], handler: Any) -> CALLBA
             if details is None:
                 result: CALLBACK_TYPE = manager.register_trigger(sentences, handler)
                 return result
-            result = manager.register_trigger(details(sentences, handler))
-            return result
+            registered: CALLBACK_TYPE = manager.register_trigger(details(sentences, handler))
+            return registered
     try:
         from homeassistant.components.conversation import const as conversation_const
     except ImportError:

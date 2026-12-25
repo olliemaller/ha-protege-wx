@@ -18,7 +18,7 @@
 
 ## Known limitations
 
-- **Plain HTTP only.** Controllers whose web interface is HTTPS-only need [ICT Protege](https://github.com/caboose014/ICT-Protege-Home-Assistant) instead.
+- **HTTPS-only controllers.** Start the address with `https://`. This has only been tested against a simulated controller so far.
 - **Polled, not pushed.** Changes show up within about a second (doors, troubles and outputs within 5 s), not instantly as with the Automation and Control licence.
 - **PINs are Home Assistant's own.** Arming and disarming use the users you add in the integration's options, checked by Home Assistant. They're separate from the controller's keypad users.
 - **Tested on one real controller** (web interface 2.3.x, WX firmware 4.00). Older web interfaces have only been tested against a simulated controller.

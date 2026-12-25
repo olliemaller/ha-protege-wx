@@ -55,8 +55,9 @@ jobs:
       - run: pip install "${{ matrix.harness }}" ${{ matrix.extra }} ruff mypy pytest-cov
       # With Home Assistant's own pins, as Home Assistant installs them, so a
       # requirement that conflicts with them fails here instead of for users.
+      # habluetooth too: the test harness takes any version, and 10.0 broke it.
       - name: Install the integration's requirements
-        run: pip install -c "$(python -c "import homeassistant,pathlib;print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")" $(python -c "import json,glob;print(' '.join(json.load(open(glob.glob('custom_components/*/manifest.json')[0]))['requirements']))")
+        run: pip install -c "$(python -c "import homeassistant,pathlib;print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")" $(python -c "import json,glob;print(' '.join(json.load(open(glob.glob('custom_components/*/manifest.json')[0]))['requirements']))") habluetooth
       - name: Install Assist's requirements (for the voice tests)
         run: |
           python - <<'PY' > assist-requirements.txt

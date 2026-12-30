@@ -83,6 +83,7 @@ class FakeController:
         self.deny_events = False  # operator without event-log permission
         # Status tables (e.g. "GXT_AREAS_TBL") whose reads the controller refuses.
         self.refuse_status: set[str] = set()
+        self.refusal = "Command failed (8)"
         self.offline = False
         self.exit_delay = 60
         self.entry_delay = 45
@@ -216,7 +217,7 @@ class FakeController:
             return ""
         if plain.startswith("Request&Type=Status"):
             if sub in self.refuse_status:
-                return "Command failed (8)"
+                return self.refusal
             prefix, records = {
                 "GXT_AREAS_TBL": ("Area", self.state.areas),
                 "GXT_DOORS_TBL": ("Door", self.state.doors),

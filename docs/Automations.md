@@ -62,10 +62,12 @@ actions:
 
 | Event | When |
 |---|---|
-| `protege_wx_event` | Every meaningful event-log line: `kind`, `subject`, `type`, `by`, `mode`, `method`, `text`, `time`, `replayed` and `entry_id`. `replayed` is `true` for an alarm, emergency or failure to arm that happened in the 10 minutes before Home Assistant started, announced on the first read so it isn't lost |
+| `protege_wx_event` | Every meaningful event-log line: `kind`, `subject`, `type`, `by`, `mode`, `method`, `text`, `time`, `replayed` and `entry_id`. `replayed` is `true` for an alarm, emergency, failure to arm or forced door that happened in the 10 minutes before Home Assistant started, announced on the first read so it isn't lost |
 | `protege_wx_failed_to_arm` | An arm attempt fails. Includes `area` and the `zones` that stopped it |
 | `protege_wx_emergency` | A duress, panic or medical alarm: `type`, `area`, `by`, `text`, `replayed` |
 | `protege_wx_arm_when_ready` | An [Arm when ready](Arm-when-ready.md#results) wait finished |
+
+If Home Assistant restarts or the integration reloads within 10 minutes of an alarm, that alarm (even one still going) is announced again, with `replayed: true`. The events entities (such as `event.front_door_events`) don't carry `replayed`, so use the bus event if your automation needs to tell.
 
 ## Notifications blueprint
 
@@ -93,4 +95,6 @@ Arms away a few minutes after everyone has left, and optionally at bedtime when 
 
 [![Import the blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Folliemaller%2Fha-protege-wx%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fprotege_wx%2Fprotege_wx_door_schedule.yaml)
 
-Keeps a door unlocked (its **Hold open** switch) while a Home Assistant schedule helper is on, optionally only while an area is disarmed, and locks it when the schedule ends.
+Keeps a door unlocked (its **Hold open** switch) while a Home Assistant schedule helper is on, optionally only while an area is disarmed, and locks it when the schedule ends. If the door can't be locked then, it tries again every 30 seconds (but not while a visitor unlock is running), or as soon as the controller is back. Locking also ends a visitor unlock that is running when the schedule ends, and a **Hold open** turned on by hand while it is still trying. Coming back outside the schedule also locks a door someone held open by hand, but not one with a visitor unlock still running, which locks it when the visitor's time is up. A controller coming back never unlocks the door by itself, so if the schedule starts while the controller is offline (even with no area picked) or the area is unavailable, the door stays locked until the schedule or the area next changes.
+
+Import the blueprint again to get a newer version; updating the integration doesn't update it.

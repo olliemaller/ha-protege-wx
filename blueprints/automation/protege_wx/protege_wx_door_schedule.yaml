@@ -4,7 +4,10 @@ blueprint:
   description: >-
     Keeps an ICT Protege WX door unlocked while a Home Assistant **schedule**
     is on (for example weekdays 8:00 to 17:00), using the door's **Hold open**
-    switch, and locks it again when the schedule ends.
+    switch, and locks it again when the schedule ends. If the door can't be
+    locked then, for example because the controller is offline, it's locked as
+    soon as the controller is back (unless a visitor unlock is still running,
+    which locks it itself).
 
 
     Make the schedule first under Settings > Devices & services > Helpers >
@@ -46,15 +49,56 @@ triggers:
     event: start
   - trigger: state
     entity_id: !input alarm_panel
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+  # The controller is back: nothing could be locked while it was away.
+  - trigger: state
+    entity_id: !input alarm_panel
+    from: [unavailable, unknown]
+    id: back
+  - trigger: state
+    entity_id: !input hold_open
+    from: [unavailable, unknown]
+    id: back
 
 variables:
   schedule_entity: !input schedule
   panel_input: !input alarm_panel
+  hold_open: !input hold_open
   panel: "{{ panel_input if panel_input is string else (panel_input | first if panel_input else '') }}"
   should_be_open: >-
     {{ is_state(schedule_entity, 'on') and (panel == '' or is_state(panel, 'disarmed')) }}
 
+# Coming back only ever locks: someone may have locked the door on purpose. A
+# visitor unlock that's still running locks the door itself. The switch and the
+# area come back one after the other: whichever is second decides.
+# Outside the schedule the area doesn't matter, so a missing one can't stop the lock.
+conditions: >-
+  {{ trigger.id != 'back' or not (should_be_open
+     or states(hold_open) in ['unavailable', 'unknown']
+     or (panel != '' and is_state(schedule_entity, 'on') and states(panel) in ['unavailable', 'unknown'])
+     or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) > now()) }}
+
 actions:
-  - action: "{{ 'switch.turn_on' if should_be_open else 'switch.turn_off' }}"
-    target:
-      entity_id: !input hold_open
+  - if: "{{ should_be_open }}"
+    then:
+      - action: switch.turn_on
+        target:
+          entity_id: !input hold_open
+    else:
+      # Until it's off (or unavailable: then "back" above takes over). A retry
+      # leaves a visitor unlock alone, but keeps going in case it's refused.
+      - repeat:
+          sequence:
+            - if: >-
+                {{ repeat.first
+                   or (state_attr(hold_open, 'visitor_until') | as_datetime(now())) <= now() }}
+              then:
+                - action: switch.turn_off
+                  target:
+                    entity_id: !input hold_open
+                  continue_on_error: true
+            - if: "{{ is_state(hold_open, 'on') }}"
+              then:
+                - delay: 30
+          until: "{{ not is_state(hold_open, 'on') }}"

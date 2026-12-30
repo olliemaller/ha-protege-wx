@@ -112,7 +112,12 @@ class ProtegeEntity(CoordinatorEntity[ProtegeCoordinator]):
                 translation_placeholders={"error": str(err)},
             ) from err
 
-    async def _command(self, action: Awaitable[None]) -> None:
-        """Run a control command, then re-read status straight away."""
+    async def _command(
+        self, action: Awaitable[None], done: Callable[[], None] | None = None
+    ) -> None:
+        """Run a control command, then re-read status straight away. ``done`` is
+        called as soon as the command has run, before the (slower) re-read."""
         await self._send(action)
+        if done:
+            done()
         await self.coordinator.async_refresh_all()

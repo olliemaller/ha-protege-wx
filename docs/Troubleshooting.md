@@ -4,7 +4,8 @@
 |---|---|
 | **"The controller rejected the username or password"** | Log in to the web interface with the same operator to check the details. Check the operator isn't disabled. |
 | **"The operator is locked out for … seconds"** | Too many failed logins. Wait for the time shown, then try again. |
-| **"Too many wrong PINs"** | After 5 wrong PINs in 5 minutes, every PIN is blocked for 5 minutes, doubling with each lockout in a row (up to a day) until a right PIN is entered. The message says how long is left. Restarting Home Assistant doesn't clear it. Wait, then try again. |
+| **"Too many wrong PINs"** | After 5 wrong PINs in 5 minutes, or 20 in a day, every PIN is blocked for 5 minutes, doubling with each lockout (up to an hour) until a day passes without one. The message says how long is left. Restarting Home Assistant doesn't clear it. Wait, then try again, or use the controller's keypad, which isn't affected. |
+| **"Wrong PIN, or one that isn't allowed to do this right now"** | The PIN is wrong, or its user is turned off, expired, outside their days and hours, or not allowed to do this. It doesn't say which, so nobody can find a real PIN by guessing. If you know the PIN is right, check the user in the integration's options. |
 | **"Port 443 is usually HTTPS"** | Start the address with `https://`. |
 | **Can't connect** | Check you can open `http://<host>:<port>` (or `https://<host>` for HTTPS) in a browser on the same network as Home Assistant. With **Verify the SSL certificate** on, the controller's self-signed certificate is refused: turn it off, or install a certificate Home Assistant trusts. |
 | **Away won't arm, Home works** | A zone is open (for example someone moving in a room). Check *Ready to arm* or the error message, use [Arm when ready](Arm-when-ready.md), or **Force arm away**. |
@@ -13,7 +14,7 @@
 | **Arm when ready switch won't turn on** | Arming needs a PIN. Use the alarm card's button or the `protege_wx.arm_when_ready` action with a `code`. |
 | **Alarm card shows "Configuration error"** | Update to the latest version, restart Home Assistant, then refresh the browser or app (in the Companion app: **Settings > Reset frontend cache**). |
 | **No triggers in the automation editor** | They need Home Assistant 2026.10 or later. On older versions, use the [event entities](Automations.md#event-entities). |
-| **No "Last seen" sensor for someone** | It's created the first time that person uses a card or PIN at a door after the integration is running. Entries read while Home Assistant was restarting don't count. |
+| **No "Last seen" sensor for someone** | It's created the first time that person uses a card or PIN at a door. After a restart, only the newest page of the controller's log is read, so an older entry doesn't count. |
 | **Something seems stuck** | Check the **Connection** sensor on the controller device: it shows whether the link is up, reconnecting or backing off to protect the controller. |
 
 ## Known limitations
@@ -25,7 +26,7 @@
 
 ## Diagnostics and logs
 
-Download diagnostics from the integration's ⋮ menu. Passwords, PINs, serials and names in event lines are redacted. Attach it to a [bug report](https://github.com/olliemaller/ha-protege-wx/issues/new/choose).
+Download diagnostics from the integration's ⋮ menu. Passwords, PINs, serials and every name (people, areas, doors, inputs, outputs) are redacted; areas, doors and inputs keep their record numbers. An event line that names someone in an unusual way, such as a panic alarm, or that isn't recognised, keeps only its first word. Attach it to a [bug report](https://github.com/olliemaller/ha-protege-wx/issues/new/choose).
 
 Debug logging: the quickest way is **Settings > Devices & services > ICT Protege WX**, then **Enable debug logging** in the ⋮ menu. Reproduce the problem, then select **Disable debug logging** and your browser downloads the log. That covers both the integration and the `aioprotegewx` library that talks to the controller.
 

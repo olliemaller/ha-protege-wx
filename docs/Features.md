@@ -30,7 +30,7 @@ Some entities start disabled, so they don't clutter your dashboards: everything 
 - **Lock.** Unlocking releases the door for its programmed time.
 - **Hold open** switch, which latches the door unlocked until switched off.
 - **Events entity:** access granted or denied (with the user and whether a card or PIN was used), unlocked, locked, opened, closed, forced open and left open.
-- **Visitor unlock**: a button and an action that hold the door unlocked for 15 minutes (or as long as you choose), then lock it. Locking it sooner cancels it, and it still locks after a restart.
+- **Visitor unlock**: a button and an action that hold the door unlocked for 15 minutes (or as long as you choose), then lock it. Locking it sooner cancels it, and it still locks after a restart. If the unlock reports an error but may have worked, the door is still locked when the time is up.
 - **Position** (open/closed) sensor, when the door has a door-position input, and **Forced open** and **Left open** sensors (disabled by default on doors without one).
 - **Last seen** sensor per person who badges in: when, at which door, and card or PIN. Created the first time each person is seen.
 
@@ -78,6 +78,7 @@ For templates and automations:
 | Ready to arm, Open zones | `zones` / `open_zones`: the names of the open zones |
 | Delay ends | `phase` (exit or entry), `exit_delay`, `entry_delay` |
 | Lock | `held_open`, `visitor_until` |
+| Hold open switch | `visitor_until` |
 | Arm when ready switch | `mode`, `until`, `open_zones` |
 | Events entities | `event_type`, `user`, `by`, `method`, `subject`, `text` |
 

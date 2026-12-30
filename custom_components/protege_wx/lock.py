@@ -81,11 +81,13 @@ class ProtegeDoorLock(ProtegeEntity, LockEntity):
             "visitor_until": until.isoformat() if until else None,
         }
 
-    async def async_lock(self, **kwargs: Any) -> None:
-        await self._command(self.coordinator.client.lock_door(self.rec_id))
-        # Only once it has locked: a failed lock must leave the relock pending.
+    def _cancel_visitor(self) -> None:
         if self._visitors:
             self._visitors.cancel(self.rec_id)
+
+    async def async_lock(self, **kwargs: Any) -> None:
+        # Only once it has locked: a failed lock must leave the relock pending.
+        await self._command(self.coordinator.client.lock_door(self.rec_id), self._cancel_visitor)
 
     async def async_unlock(self, **kwargs: Any) -> None:
         await self.coordinator.async_authorise_unlock(kwargs.get(ATTR_CODE))
@@ -93,17 +95,19 @@ class ProtegeDoorLock(ProtegeEntity, LockEntity):
 
     async def async_service_unlock(self, hold_open: bool = False, code: str | None = None) -> None:
         await self.coordinator.async_authorise_unlock(code)
-        await self._command(self.coordinator.client.unlock_door(self.rec_id, latched=hold_open))
-        if hold_open and self._visitors:
-            self._visitors.cancel(self.rec_id)  # held open on purpose: no relock
+        await self._command(
+            self.coordinator.client.unlock_door(self.rec_id, latched=hold_open),
+            self._cancel_visitor if hold_open else None,  # held open on purpose: no relock
+        )
 
     async def async_service_door_lockdown(self, mode: str, code: str | None = None) -> None:
         """Lockdown makes a door safer, so only clearing it needs the unlock PIN."""
         if mode == "clear":
             await self.coordinator.async_authorise_unlock(code)
-        await self._command(self.coordinator.client.lockdown_door(self.rec_id, mode))
-        if mode != "clear" and self._visitors:
-            self._visitors.cancel(self.rec_id)  # no visitor relock fighting the lockdown
+        await self._command(
+            self.coordinator.client.lockdown_door(self.rec_id, mode),
+            self._cancel_visitor if mode != "clear" else None,  # no relock fighting the lockdown
+        )
 
     async def async_service_reset_duress(self, code: str | None = None) -> None:
         await self.coordinator.async_authorise_unlock(code)

@@ -516,10 +516,7 @@
       "message": "Enter a PIN."
     },
     "invalid_code": {
-      "message": "Wrong PIN."
-    },
-    "not_permitted": {
-      "message": "{user} isn't allowed to do that."
+      "message": "Wrong PIN, or one that isn't allowed to do this right now."
     },
     "failed_to_arm": {
       "message": "{area} didn't arm because these zones were open: {zones}. Close them or use force arm."
@@ -528,7 +525,7 @@
       "message": "The controller can't force arm in stay mode. Use away or instant."
     },
     "command_failed": {
-      "message": "The controller refused the command: {error}"
+      "message": "The command wasn't confirmed: {error}"
     },
     "auth_failed": {
       "message": "The controller rejected the saved login. Log in again from the integration's page."
@@ -568,15 +565,6 @@
     },
     "force_arm_needs_pin": {
       "message": "Arming needs a PIN, and a button can't take one. Use the protege_wx.arm action with force: true and a code."
-    },
-    "user_disabled": {
-      "message": "{user}'s PIN is turned off."
-    },
-    "user_expired": {
-      "message": "{user}'s PIN has expired."
-    },
-    "outside_schedule": {
-      "message": "{user}'s PIN doesn't work at this time."
     },
     "user_not_found": {
       "message": "No user called {user}."

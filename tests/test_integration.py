@@ -5,6 +5,7 @@ import ssl
 
 import pytest
 from aiohttp.test_utils import TestServer
+from aioprotegewx import EventParser, ProtegeEvent
 from aioprotegewx import client as client_module
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
@@ -21,6 +22,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
@@ -87,6 +89,11 @@ async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
 async def _refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await entry.runtime_data.coordinator.async_refresh()
     await hass.async_block_till_done()
+
+
+def _only_manual_polls(coordinator, monkeypatch) -> None:
+    """On a slow machine the one-second poll would add polls to the test's own."""
+    monkeypatch.setattr(coordinator, "_schedule_refresh", lambda: None)
 
 
 def _state(hass: HomeAssistant, entity_id: str) -> str:
@@ -537,7 +544,7 @@ async def test_user_pins(hass: HomeAssistant, controller) -> None:
     assert hass.states.get(ALARM).attributes["changed_by"] == "Cleaner"
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call("alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "5555"}, blocking=True)
-    assert err.value.translation_key == "not_permitted"
+    assert err.value.translation_key == "invalid_code"
     await hass.services.async_call("alarm_control_panel", "alarm_disarm", {"entity_id": ALARM, "code": "1234"}, blocking=True)
     assert _state(hass, ALARM) == "disarmed"
     assert hass.states.get(ALARM).attributes["changed_by"] == "Alex"
@@ -752,8 +759,34 @@ async def test_diagnostics_are_redacted(hass: HomeAssistant, controller) -> None
     assert "Jane Citizen" not in text and "secret" not in text and "Alex" not in text
     assert "00:1b:c2" not in text and diag["entry"]["data"]["mac"] == "**REDACTED**"
     assert diag["entry"]["options"]["users"] == "**REDACTED**"
-    assert redact_event_text("Door Gate Unlocked By Door Front Door") == "Door Gate Unlocked By Door Front Door"
-    assert redact_event_text("Area Alarm Armed By Home Assistant") == "Area Alarm Armed By Home Assistant"
+    for name in ("Front Door", "Gate", "Kitchen", "Master Bedroom", "Garage", "System Area"):
+        assert name not in text, name
+    assert [e["text"] for e in diag["recent_events"][-2:]] == [
+        "User **REDACTED** Entry Granted **REDACTED** Using User By **REDACTED**",
+        "Area **REDACTED** Disarmed By **REDACTED**",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "redacted"),
+    [
+        ("User Jane Citizen Panic Alarm", "User **REDACTED**"),
+        ("User Jane Citizen Medical Alarm Front Door", "User **REDACTED**"),
+        ("User Jane Citizen Hold Up Alarm", "User **REDACTED**"),
+        ("User Jane Citizen Duress Front Door", "User **REDACTED**"),
+        ("Operator Jane Citizen Logged On", "Operator **REDACTED**"),
+        ("User Jane Card Entry Denied Nursery Using Card", "User **REDACTED**"),  # a door added since
+        ("User Jane Card Exit Granted Gate Using Card", "User **REDACTED** Exit Granted **REDACTED** Using Card"),
+        ("Area Alarm Panic Alarm By User Jane Citizen", "Area **REDACTED** Panic **REDACTED** By **REDACTED**"),
+        ("Door Gate Unlocked By Door Front Door", "Door **REDACTED** Unlocked By Door **REDACTED**"),
+        ("Input Garage Door Opened", "Input **REDACTED** Opened"),  # not "Garage", which exists too
+        ("System Power Up", "System Power Up"),
+    ],
+)
+def test_diagnostics_redact_event_lines(line: str, redacted: str) -> None:
+    doors, inputs = ["Front Door", "Gate"], ["Garage", "Garage Door"]
+    parser = EventParser(["Alarm"], doors, inputs, [])
+    assert redact_event_text(parser.parse(ProtegeEvent(None, line)), {"Alarm", *doors, *inputs}) == redacted
 
 
 
@@ -980,6 +1013,9 @@ class _Clock:
     def monotonic(self) -> float:
         return self._real.monotonic() + self.offset
 
+    def time(self) -> float:
+        return self._real.time() + self.offset
+
 
 @pytest.fixture
 def clock(monkeypatch):
@@ -1191,6 +1227,54 @@ async def test_unreachable_counts_across_setup_retries(hass: HomeAssistant, cont
     health.record_failure(controller.host, first + 16 * 60)
     issue = ir.async_get(hass).async_get_issue(DOMAIN, f"controller_unreachable_{entry.entry_id}")
     assert issue is not None and issue.is_persistent
+
+
+async def test_unreachable_goes_with_an_entry_that_never_came_back(hass: HomeAssistant, controller) -> None:
+    """Such an entry was never loaded, so it isn't unloaded either."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.protege_wx.health import entry_health
+
+    controller.offline = True
+    entry = _entry(controller)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    health = entry_health(hass, entry.entry_id)
+    health.record_failure(controller.host, health.failing_since + 16 * 60)
+    issue_id = f"controller_unreachable_{entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize("when", ["poll", "setup"])
+async def test_a_refused_login_is_not_unreachable(hass: HomeAssistant, controller, when: str) -> None:
+    """The controller is back but wants another password: only that is asked for."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.protege_wx.health import entry_health
+
+    entry = _entry(controller)
+    if when == "poll":
+        await _setup(hass, entry)
+    else:
+        entry.add_to_hass(hass)
+    health = entry_health(hass, entry.entry_id)
+    health.record_failure(controller.host, 0)
+    health.record_failure(controller.host, 16 * 60)
+    issue_id = f"controller_unreachable_{entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    controller.lock_out = True
+    controller.sessions.clear()
+    if when == "poll":
+        controller.drop_sessions = True
+        await _refresh(hass, entry)
+    else:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_connection_sensor_follows_repeated_failures(hass: HomeAssistant, controller) -> None:
@@ -1449,6 +1533,68 @@ async def test_person_last_seen(hass: HomeAssistant, controller) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).attributes["door"] == "Front Door"
+
+
+def _last_seen(hass: HomeAssistant, name: str):
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.protege_wx.sensor import person_slug
+
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"A1B2C3D4_person_0_{person_slug(name)}"
+    )
+    return entity_id and dt_util.parse_datetime(_state(hass, entity_id))
+
+
+@pytest.mark.parametrize("missed_by", ["outage", "restart"])
+async def test_last_seen_catches_up(hass: HomeAssistant, controller, missed_by: str) -> None:
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 60)
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    badged = dt_util.as_utc(controller.clock.replace(tzinfo=dt_util.get_default_time_zone()))
+    controller.log("User Jane Citizen Entry Denied Gate Using User By Pin")
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    if missed_by == "outage":
+        await _refresh(hass, entry)
+    for _ in range(2):  # the same page read again changes nothing
+        if missed_by == "restart":
+            await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+        assert _last_seen(hass, "Jane Citizen") == badged
+
+
+async def test_last_seen_is_when_the_door_was_used(hass: HomeAssistant, controller) -> None:
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 1.8)  # read almost two minutes late, so still news
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    badged = dt_util.as_utc(controller.clock.replace(tzinfo=dt_util.get_default_time_zone()))
+    await _refresh(hass, entry)
+    assert _last_seen(hass, "Jane Citizen") == badged
+    # An hour out (summer time, say): the line has only just arrived.
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    controller.clock += coord.timedelta(hours=1)
+    controller.log("User Sam Citizen Entry Granted Front Door Using User By Pin")
+    await _refresh(hass, entry)
+    assert abs((dt_util.utcnow() - _last_seen(hass, "Sam Citizen")).total_seconds()) < 30
+
+
+async def test_last_seen_ignores_a_clock_that_is_far_behind(hass: HomeAssistant, controller) -> None:
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 60)
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    await _refresh(hass, entry)
+    assert abs((dt_util.utcnow() - _last_seen(hass, "Jane Citizen")).total_seconds()) < 30
 
 
 async def test_clock_drift_issue(hass: HomeAssistant, controller) -> None:
@@ -1929,7 +2075,9 @@ async def test_late_logbook_lines_say_when(hass: HomeAssistant, controller) -> N
     late = controller.clock - timedelta(minutes=5)
     controller.state.events.append(f"{late:%a %d/%m/%Y %H:%M:%S} Door Gate Locked By Home Assistant")
     await _refresh(hass, entry)
-    assert logged and logged[-1].data["message"] == f"locked by Home Assistant (at {late:%H:%M})"
+    message = logged[-1].data["message"]
+    assert message.startswith("locked by Home Assistant (at ")
+    assert message.endswith(f"{late:%H:%M})")  # with the date first, just after midnight
 
 
 async def test_failed_stay_arm_names_only_stay_zones(hass: HomeAssistant, controller) -> None:
@@ -2523,7 +2671,7 @@ async def test_turning_a_pin_off_and_on(hass: HomeAssistant, controller) -> None
         await hass.services.async_call(
             "alarm_control_panel", "alarm_arm_away", {"entity_id": ALARM, "code": "5555"}, blocking=True
         )
-    assert err.value.translation_key == "user_disabled"
+    assert err.value.translation_key == "invalid_code"
     await hass.services.async_call(
         "alarm_control_panel", "alarm_arm_away", {"entity_id": ALARM, "code": "1234"}, blocking=True
     )
@@ -2611,6 +2759,516 @@ async def test_alarm_history_calendar(hass: HomeAssistant, controller) -> None:
     entity = hass.data["entity_components"]["calendar"].get_entity(cal)
     events = await entity.async_get_events(hass, dt_util.now() - timedelta(hours=1), dt_util.now())
     assert len(events) == 1 and events[0].summary.startswith("Alarm armed") and "Jane Citizen" in events[0].summary
+
+
+HISTORY = "calendar.protege_wx_controller_alarm_history"
+
+
+async def _calendar(hass: HomeAssistant) -> list:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    entity = hass.data["entity_components"]["calendar"].get_entity(HISTORY)
+    now = dt_util.now()
+    return await entity.async_get_events(hass, now - timedelta(days=1), now + timedelta(hours=1))
+
+
+def _at(controller, minutes_ago: float) -> None:
+    """The next line is logged (a second after) this long ago."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    controller.clock = dt_util.now().replace(tzinfo=None, microsecond=0) - timedelta(minutes=minutes_ago)
+
+
+async def test_calendar_shows_armed_during_another_entry(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("Area Alarm Fire Alarm Activated")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"  # the alarm entry is over, the arming isn't
+    assert "armed" in hass.states.get(HISTORY).attributes["message"]
+
+
+async def test_calendar_keeps_a_period_that_ends_in_another_mode(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 1.8)
+    controller.log("Area Alarm Stay Armed By User Jane Citizen")
+    controller.clock += coord.timedelta(seconds=30)
+    controller.log("Area Alarm Armed By User Sam Citizen")
+    await _refresh(hass, entry)
+    first, second = await _calendar(hass)
+    assert "Jane" in first.summary and "Sam" in second.summary
+    assert first.end == second.start
+
+
+async def test_calendar_catches_up_after_an_outage(hass: HomeAssistant, controller) -> None:
+    """Not news for automations, but still what happened."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    fired = async_capture_events(hass, "protege_wx_event")
+    _at(controller, 60)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert (period.end - period.start).total_seconds() == 1
+    assert _state(hass, HISTORY) == "off"
+    assert not [e for e in fired if e.data.get("kind") == "area"]
+
+
+async def test_calendar_catches_up_after_a_restart(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.state.events.clear()  # its disarm is newer than what follows
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    controller.log("Area Alarm Armed By User Sam Citizen")
+    controller.state.areas[16][1] = 128
+    for _ in range(2):  # reading the same page again adds nothing
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        first, second = await _calendar(hass)
+        assert "Jane" in first.summary and "Sam" in first.description
+        assert "Sam" in second.summary
+        assert _state(hass, HISTORY) == "on"
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_calendar_is_saved_before_a_reload(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.state.areas[16][1] = 128
+    await _refresh(hass, entry)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    controller.state.events.clear()  # the log has moved on
+    controller.log("Input Living Opened")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(await _calendar(hass)) == 1
+
+
+async def test_calendar_ends_a_period_whose_disarm_left_the_log(hass: HomeAssistant, controller) -> None:
+    """The first read after a start is one page, which other lines soon fill."""
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.state.events.clear()  # its disarm is newer than what follows
+    _at(controller, 1.8)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.state.areas[16][1] = 128
+    await _refresh(hass, entry)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "on"  # still armed
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    controller.state.areas[16][1] = 0
+    controller.state.events.clear()
+    controller.log("Input Living Opened")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary and "not in the log" in period.description
+    assert _state(hass, HISTORY) == "off"
+
+
+def _arm(controller, code: int, line: str | None = None) -> None:
+    """Set the area's live state, and log a line about it unless that got lost."""
+    controller.state.areas[16][1] = code
+    if line:
+        controller.log(line)
+
+
+async def _armed_then(hass: HomeAssistant, controller, entry, monkeypatch) -> None:
+    """Armed and in the calendar, with only the test's own polls from here."""
+    await _setup(hass, entry)
+    _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    controller.state.events.clear()  # its disarm is newer than what follows
+    _at(controller, 1.8)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+
+
+@pytest.mark.parametrize("lost", ["beyond the pages read back", "clock set back"])
+async def test_calendar_follows_the_live_status_after_a_gap(
+    hass: HomeAssistant, controller, monkeypatch, lost: str
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    if lost == "clock set back":
+        _at(controller, 30)
+        _arm(controller, 0, "Area Alarm Disarmed By User Jane Citizen")
+        _at(controller, 0)
+    else:
+        _arm(controller, 0)
+    controller.log("Input Living Opened")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary and "not in the log" in period.description
+    assert _state(hass, HISTORY) == "off"
+
+
+async def test_calendar_leaves_a_disarm_the_log_is_about_to_name(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    """The status is read after the log, so it can be one poll ahead."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    _arm(controller, 0)
+    await _refresh(hass, entry)
+    entry.runtime_data.coordinator.async_update_listeners()  # not another reading
+    entry.runtime_data.coordinator.async_update_listeners()
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Sam Citizen" in period.description and "not in the log" not in period.description
+
+
+async def test_calendar_doesnt_count_a_refused_status_as_a_reading(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    """The last status is kept then, which is older than the log."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+
+    async def refused(*_args):
+        raise coord.ProtegeCommandError("busy")
+
+    monkeypatch.setattr(coord.ProtegeClient, "area_status", refused)
+    _arm(controller, 0, "Area Alarm Disarmed By User Jane Citizen")
+    for _ in range(coord.REFUSALS_BEFORE_EMPTY + 2):
+        await _refresh(hass, entry)
+        assert _state(hass, HISTORY) == "off"
+    assert len(await _calendar(hass)) == 1
+
+
+@pytest.mark.parametrize("change", ["renamed", "deleted"])
+async def test_calendar_ends_the_period_of_an_area_that_is_gone(
+    hass: HomeAssistant, controller, monkeypatch, change: str
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    names = controller.state.names["GXT_AREAS_TBL"]
+    if change == "renamed":
+        names[16] = "House"
+        controller.state.areas[16][1] = 0
+    else:
+        del names[16], controller.state.areas[16]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "off"
+    assert len(await _calendar(hass)) == 1
+
+
+@pytest.mark.parametrize("code", [129, 131, 132, 99])
+async def test_calendar_stays_on_during_a_delay(hass: HomeAssistant, controller, monkeypatch, code: int) -> None:
+    """Only the disarmed codes are a disarm."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    controller.state.areas[16][1] = code
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "on"
+
+
+async def test_calendar_shows_an_arming_that_left_the_log(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    controller.log("Input Living Opened")
+    _arm(controller, 128)
+    await _setup(hass, entry)
+    (period,) = await _calendar(hass)
+    assert period.summary == "Alarm armed" and "not in the log" in period.description
+    assert _state(hass, HISTORY) == "on"
+    # The log is readable after all: its line has the time and the name.
+    _at(controller, 60)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert period.start.replace(tzinfo=None) == controller.clock
+
+
+def _refuse_log(monkeypatch) -> None:
+    async def refused(*_args):
+        raise coord.ProtegeCommandError("busy")
+
+    monkeypatch.setattr(coord.ProtegeClient, "events", refused)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_calendar_names_a_disarm_read_after_the_period_ended(
+    hass: HomeAssistant, controller, monkeypatch, restart: bool
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    read = coord.ProtegeClient.events
+    _refuse_log(monkeypatch)
+    controller.clock += coord.timedelta(seconds=30)
+    _arm(controller, 0, "Area Alarm Disarmed By User Sam Citizen")
+    disarmed = controller.clock
+    if restart:
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    for _ in range(3):
+        await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "not in the log" in period.description
+    monkeypatch.setattr(coord.ProtegeClient, "events", read)
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Sam Citizen" in period.description and "not in the log" not in period.description
+    assert period.end.replace(tzinfo=None) == disarmed
+    assert _state(hass, HISTORY) == "off"
+
+
+async def test_calendar_sorts_out_a_disarm_and_arming_read_late(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    """The disarm is the first period's, not the one open now."""
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    read = coord.ProtegeClient.events
+    _refuse_log(monkeypatch)
+    controller.clock += coord.timedelta(seconds=30)
+    _arm(controller, 0, "Area Alarm Disarmed By User Sam Citizen")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    _at(controller, 0.1)
+    _arm(controller, 128, "Area Alarm Stay Armed By User Sam Citizen")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    monkeypatch.setattr(coord.ProtegeClient, "events", read)
+    await _refresh(hass, entry)
+    first, second = await _calendar(hass)
+    assert "Jane" in first.summary and "Disarmed By User Sam" in first.description
+    assert "Sam" in second.summary
+    assert not any("not in the log" in p.description for p in (first, second))
+    assert _state(hass, HISTORY) == "on"
+
+
+async def test_calendar_ignores_a_live_disarm_from_before_an_unknown_start(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    controller.log("Input Living Opened")
+    _arm(controller, 128)
+    await _setup(hass, entry)
+    _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    _at(controller, 1)
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert period.summary == "Alarm armed" and "Sam" not in period.description
+    assert _state(hass, HISTORY) == "on"
+
+
+async def test_calendar_keeps_one_period_when_the_controllers_clock_is_ahead(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    _only_manual_polls(entry.runtime_data.coordinator, monkeypatch)
+    controller.state.events.clear()
+    read = coord.ProtegeClient.events
+    _refuse_log(monkeypatch)
+    _at(controller, -1)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    for _ in range(3):
+        await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+    monkeypatch.setattr(coord.ProtegeClient, "events", read)
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert _state(hass, HISTORY) == "on"  # not off until the clocks agree
+
+
+async def test_calendar_is_off_after_a_disarm_with_the_controllers_clock_ahead(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    _at(controller, -2)
+    _arm(controller, 0, "Area Alarm Disarmed By User Jane Citizen")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "off"
+    # What's kept is the controller's own time, so reading the lines again adds nothing.
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, HISTORY) == "off"
+    (kept,) = hass.data["entity_components"]["calendar"].get_entity(HISTORY)._entries
+    assert coord.datetime.fromisoformat(kept["end"]).replace(tzinfo=None) == controller.clock
+
+
+async def test_calendar_keeps_an_alarm_entry_on_for_its_minute(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    await _setup(hass, entry)
+    _at(controller, 0.1)
+    controller.log("Area Alarm Fire Alarm Activated")
+    await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+
+
+async def test_calendar_keeps_periods_when_the_area_list_cant_be_read(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    entry = _entry(controller)
+    await _armed_then(hass, controller, entry, monkeypatch)
+    entry.runtime_data.coordinator.site.areas.clear()
+    for _ in range(3):
+        await _refresh(hass, entry)
+    assert _state(hass, HISTORY) == "on"
+
+
+async def test_calendar_doesnt_reopen_a_period_older_than_a_finished_one(
+    hass: HomeAssistant, controller, hass_storage
+) -> None:
+    """0.13.0 kept only the last of two armings in a row; both may still be in the log."""
+    from homeassistant.util import dt as dt_util
+
+    entry = _entry(controller)
+    zone = dt_util.get_default_time_zone()
+    controller.state.events.clear()
+    _at(controller, 600)
+    controller.log("Area Alarm Stay Armed By User Jane Citizen")
+    _at(controller, 540)
+    armed = "Area Alarm Armed By User Jane Citizen"
+    controller.log(armed)
+    start = controller.clock.replace(tzinfo=zone).isoformat()
+    _at(controller, 60)
+    disarmed = "Area Alarm Disarmed By User Jane Citizen"
+    controller.log(disarmed)
+    end = controller.clock.replace(tzinfo=zone).isoformat()
+    key = f"{DOMAIN}.{entry.entry_id}.alarm_history"
+    period = {
+        "start": start, "end": end, "summary": "Alarm armed away by Jane Citizen",
+        "description": f"{armed}\n{disarmed}", "area": "Alarm",
+    }
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": {"entries": [period], "open": {}}}
+    await _setup(hass, entry)
+    (only,) = await _calendar(hass)
+    assert only.end.isoformat() == end
+
+
+async def test_calendar_reads_a_line_only_once(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    _at(controller, 60)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("Area Alarm Fire Alarm Activated")
+    controller.log("Area Alarm Disarmed By User Jane Citizen")
+    controller.log("Area Alarm Failure To ARM By User Jane Citizen")
+    await _setup(hass, entry)
+    first = await _calendar(hass)
+    assert len(first) == 3
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await _calendar(hass) == first
+
+
+async def test_calendar_ignores_a_disarm_older_than_the_open_period(hass: HomeAssistant, controller) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    _at(controller, 60)
+    controller.log("Area Alarm Disarmed By User Sam Citizen")
+    _at(controller, 50)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    await _setup(hass, entry)
+    await hass.config_entries.async_reload(entry.entry_id)  # reads the disarm again
+    await hass.async_block_till_done()
+    (period,) = await _calendar(hass)
+    assert period.description == "Area Alarm Armed By User Jane Citizen"
+    assert _state(hass, HISTORY) == "on"
+
+
+@pytest.mark.parametrize("missed", ["", "FAIL"])
+async def test_records_catch_up_when_the_first_log_read_fails(
+    hass: HomeAssistant, controller, monkeypatch, missed: str
+) -> None:
+    entry = _entry(controller)
+    controller.state.events.clear()
+    _at(controller, 60)
+    _arm(controller, 128, "Area Alarm Armed By User Jane Citizen")
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    fired = async_capture_events(hass, "protege_wx_event")
+    events = coord.ProtegeClient.events
+
+    async def no_page(*_args):
+        if missed:
+            raise coord.ProtegeCommandError(missed)
+        return []
+
+    monkeypatch.setattr(coord.ProtegeClient, "events", no_page)
+    await _setup(hass, entry)
+    monkeypatch.setattr(coord.ProtegeClient, "events", events)
+    await _refresh(hass, entry)
+    (period,) = await _calendar(hass)
+    assert "Jane Citizen" in period.summary
+    assert _last_seen(hass, "Jane Citizen") is not None
+    assert not fired
+
+
+async def test_calendar_doesnt_credit_an_old_line_to_todays_user(
+    hass: HomeAssistant, controller, monkeypatch
+) -> None:
+    import time
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    entry.runtime_data.coordinator.ha_actor[16] = ("Sam", time.monotonic())
+    _at(controller, 60)
+    controller.log("Area Alarm Failure To ARM By Home Assistant")
+    _at(controller, 0)
+    controller.log("Input Living Opened")
+    await _refresh(hass, entry)
+    (failure,) = await _calendar(hass)
+    assert failure.summary == "Failed to arm: Alarm by Home Assistant"
+
+
+_STORE_REMOVE = Store.async_remove  # hass_storage's own doesn't drop a waiting save
+
+
+async def test_removal_leaves_no_names_behind(
+    hass: HomeAssistant, controller, hass_storage, monkeypatch
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    async def remove(store: Store) -> None:
+        await _STORE_REMOVE(store)
+        hass_storage.pop(store.key, None)
+
+    entry = _entry(controller)
+    await _setup(hass, entry)
+    controller.log("Area Alarm Armed By User Jane Citizen")
+    controller.log("User Jane Citizen Entry Granted Front Door Using User By Pin")
+    await _refresh(hass, entry)
+    with monkeypatch.context() as patched:
+        patched.setattr(Store, "async_remove", remove)
+        await hass.config_entries.async_remove(entry.entry_id)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))  # any save still waiting
+    await hass.async_block_till_done()
+    assert not [key for key in hass_storage if key.endswith((".people", ".alarm_history"))]
 
 
 def test_all_areas_state() -> None:
@@ -2807,11 +3465,16 @@ async def test_user_flow_warns_when_area_status_is_refused(hass: HomeAssistant, 
     assert "Area status" in result["description_placeholders"]["missing"]
 
 
-async def test_one_refused_status_read_keeps_the_last_readings(hass: HomeAssistant, controller) -> None:
-    """A busy "command failed (8)" reply mustn't flip the areas to unavailable."""
+@pytest.mark.parametrize("refusal", ["Command failed (8)", "FAIL", ""])
+async def test_one_refused_status_read_keeps_the_last_readings(
+    hass: HomeAssistant, controller, monkeypatch, refusal: str
+) -> None:
+    """A busy "command failed (8)", "FAIL" or empty reply mustn't flip the areas to unavailable."""
+    controller.refusal = refusal
     entry = _entry(controller)
     await _setup(hass, entry)
     coordinator = entry.runtime_data.coordinator
+    _only_manual_polls(coordinator, monkeypatch)
     assert _state(hass, ALARM) == "disarmed"
 
     controller.refuse_status.add("GXT_AREAS_TBL")
@@ -2828,7 +3491,11 @@ async def test_one_refused_status_read_keeps_the_last_readings(hass: HomeAssista
     assert _state(hass, ALARM) == "disarmed"
 
 
-async def test_refusals_in_a_row_make_the_table_empty(hass: HomeAssistant, controller) -> None:
+@pytest.mark.parametrize("refusal", ["Command failed (8)", "FAIL", ""])
+async def test_refusals_in_a_row_make_the_table_empty(
+    hass: HomeAssistant, controller, refusal: str
+) -> None:
+    controller.refusal = refusal
     entry = _entry(controller)
     await _setup(hass, entry)
     controller.refuse_status.add("GXT_AREAS_TBL")

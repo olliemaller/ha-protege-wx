@@ -7,7 +7,8 @@ is armed. It stops when:
 
 * the area arms (by this or anyone else): done;
 * the time limit runs out: gives up and says so;
-* the switch is turned off, or the area is disarmed after an alarm: cancelled;
+* the switch is turned off, the area is disarmed (from Home Assistant, a keypad
+  or anywhere else) or goes into alarm: cancelled;
 * the controller refuses three times in a row: gives up and says why.
 
 Nothing is remembered over a restart, so a restart never arms a house later
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from aioprotegewx.events import KIND_AREA, ParsedEvent
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -70,6 +72,8 @@ class _Wait:
     minutes: int
     until: datetime
     started_by: str | None
+    # The newest event in the history when the wait began.
+    last_event: ParsedEvent | None = None
     refusals: int = 0
     busy: bool = False
     # A cancel or time-out that arrived while an arm command was in flight;
@@ -121,7 +125,7 @@ class ArmWhenReady:
 
     @callback
     def async_start(self) -> None:
-        self._remove = self.coordinator.async_add_listener(self._on_update)
+        self._remove = self.coordinator.async_add_listener(self._on_poll)
 
     @callback
     def async_stop(self) -> None:
@@ -158,7 +162,11 @@ class ArmWhenReady:
             )
         self._end(area_id)  # a new request replaces an old one
         until = dt_util.utcnow() + timedelta(minutes=minutes)
-        wait = _Wait(mode=mode, minutes=minutes, until=until, started_by=started_by)
+        history = self.coordinator.history
+        wait = _Wait(
+            mode=mode, minutes=minutes, until=until, started_by=started_by,
+            last_event=history[-1] if history else None,
+        )
 
         async def _timeout(_now: datetime) -> None:
             wait.cancel_timer = None
@@ -196,12 +204,39 @@ class ArmWhenReady:
         )
 
     @callback
+    def _on_poll(self) -> None:
+        # The events read in the same poll reach the history first, so a disarm
+        # among them stops the wait before the zones are checked.
+        self.hass.loop.call_soon(self._on_update)
+
+    def _disarmed_elsewhere(self, panel: ProtegeArea, wait: _Wait) -> bool:
+        """Disarmed since the wait began from a keypad, a reader, a schedule or
+        another app. The area was disarmed already, so its status doesn't change;
+        only the log says so. The history has late lines too (after an outage).
+        Home Assistant's own disarms cancel the wait directly, and their log
+        lines may be read after a newer wait has started, so they're skipped."""
+        for parsed in reversed(self.coordinator.history):
+            if parsed is wait.last_event:
+                return False
+            if (
+                parsed.kind == KIND_AREA
+                and parsed.event_type == "disarmed"
+                and parsed.subject == panel.area.name
+                and not (parsed.by and self.coordinator.is_own_operator(parsed.by))
+            ):
+                return True
+        return False
+
+    @callback
     def _on_update(self) -> None:
         runtime = getattr(self.coordinator.config_entry, "runtime_data", None)
         if runtime is None:
             return
         for area_id, wait in list(self._waits.items()):
             panel = runtime.areas.get(area_id)
+            if panel is not None and self._disarmed_elsewhere(panel, wait):
+                self._finish(panel, RESULT_CANCELLED)
+                continue
             status = self.coordinator.data.areas.get(area_id)
             if panel is None or status is None or not status.known:
                 continue

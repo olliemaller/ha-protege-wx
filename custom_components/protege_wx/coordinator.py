@@ -93,14 +93,18 @@ _LOGGER = logging.getLogger(__name__)
 _FULL_REFRESH_KINDS = {KIND_DOOR, KIND_ACCESS, KIND_TROUBLE}
 # Keep this many event keys to recognise lines already seen.
 _SEEN_LIMIT = 500
-# Events older than this (by the controller's clock, relative to the newest line
-# read) are history after an outage, not news: kept, but not sent to automations.
+# Events older than this are history after an outage, not news: kept, but not sent
+# to automations. By the controller's clock: older than the newest line read or,
+# when the log went unread for longer than this, than the controller's time now.
 _STALE_SECONDS = 120
-# On the first read after a start or restart, these events from the last few
-# minutes are still announced (marked replayed), so an alarm, duress or failure
-# to arm that happened while Home Assistant was restarting isn't lost.
+# On the first read after a start or restart, these events (and emergencies) from
+# the last few minutes are still announced (marked replayed), so an alarm, duress or
+# failure to arm that happened while Home Assistant was restarting isn't lost.
+# After an outage they count as history only when older than this.
 _REPLAY_SECONDS = 600
-_REPLAY_AREA_TYPES = ("alarm", "failed_to_arm")
+# The controller's clock may be this far from ours before a time isn't believed.
+CLOCK_SLACK = timedelta(minutes=3)
+_REPLAY_TYPES = {(KIND_AREA, "alarm"), (KIND_AREA, "failed_to_arm"), (KIND_DOOR, "forced_open")}
 # After an outage the newest page may all be new; read back this many pages to
 # find where we left off.
 _MAX_PAGES_BACK = 3
@@ -120,16 +124,24 @@ ARM_UNCONFIRMED = "unconfirmed"
 
 class PinGuard:
     """Slows down PIN guessing: after ``MAX_FAILURES`` wrong PINs within
-    ``WINDOW`` seconds, every PIN is refused for ``LOCKOUT`` seconds, doubling
-    with each lockout up to ``MAX_LOCKOUT``. A right PIN starts afresh.
+    ``WINDOW`` seconds, or ``DAY_FAILURES`` within a day, every PIN is refused
+    for ``LOCKOUT`` seconds, doubling with each lockout up to ``MAX_LOCKOUT``. A
+    day without a lockout starts afresh.
+
+    A right PIN forgives nothing, or anyone with a PIN of their own could guess
+    the others' without limit. ``MAX_LOCKOUT`` is short, so that neither a
+    guesser nor a child with a tablet shuts the household out for long; it still
+    leaves a guesser only about 40 tries a day.
 
     Kept in a Store (wall-clock times), so a restart doesn't reset it.
     """
 
     MAX_FAILURES = 5
     WINDOW = 300.0
-    LOCKOUT = 300.0
-    MAX_LOCKOUT = 86400.0
+    DAY_FAILURES = 20
+    DAY = 86400.0
+    LOCKOUT = 300.0  # not less than WINDOW, whose failures would lock again
+    MAX_LOCKOUT = 3600.0
 
     def __init__(
         self, store: Store[dict[str, Any]] | None = None, saved: dict[str, Any] | None = None
@@ -137,8 +149,11 @@ class PinGuard:
         saved = saved or {}
         self.store = store
         self._failures: deque[float] = deque(float(t) for t in saved.get("failures", []))
-        self._locked_until = float(saved.get("locked_until", 0.0))
-        self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a right PIN
+        # Capped: 0.13.0 and earlier saved lockouts of up to a day.
+        self._locked_until = min(
+            float(saved.get("locked_until", 0.0)), time.time() + self.MAX_LOCKOUT
+        )
+        self.lockouts = int(saved.get("lockouts", 0))  # in a row, without a day's gap
         self.lock = asyncio.Lock()
 
     def _data(self) -> dict[str, Any]:
@@ -166,23 +181,19 @@ class PinGuard:
     def record_failure(self) -> float | None:
         """Count a wrong PIN. Returns the lockout in seconds if this started one."""
         now = time.time()
+        if now - self._locked_until > self.DAY:
+            self.lockouts = 0
         self._failures.append(now)
-        while self._failures and now - self._failures[0] > self.WINDOW:
+        while now - self._failures[0] > self.DAY:
             self._failures.popleft()
+        recent = sum(now - when < self.WINDOW for when in self._failures)
         lockout = None
-        if len(self._failures) >= self.MAX_FAILURES:
+        if recent >= self.MAX_FAILURES or len(self._failures) >= self.DAY_FAILURES:
             lockout = min(self.MAX_LOCKOUT, self.LOCKOUT * 2**self.lockouts)
             self._locked_until = now + lockout
             self.lockouts += 1
-            self._failures.clear()
         self._save()
         return lockout
-
-    def record_success(self) -> None:
-        if self._failures or self.lockouts:
-            self._failures.clear()
-            self.lockouts = 0
-            self._save()
 
 
 def _pin_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -490,12 +501,14 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         self._seen: set[tuple[Any, ...]] = set()
         self._seen_order: deque[tuple[Any, ...]] = deque()
         self._events_primed = False
+        self._events_read_at: datetime | None = None
         # id() of events announced late on the first read; each is removed
         # once dispatched, so ids can't be reused by later events.
         self._replayed: set[int] = set()
         self._event_seq = 0
         self.history: deque[ParsedEvent] = deque(maxlen=EVENT_HISTORY)
         self._event_listeners: list[Callable[[ParsedEvent], None]] = []
+        self._late_listeners: list[Callable[[ParsedEvent], None]] = []
         # Who used Home Assistant to control an area: area id -> (name, time).
         self.ha_actor: dict[int, tuple[str, float]] = {}
         # Per area: the mode Home Assistant last asked to arm in, and when.
@@ -544,6 +557,18 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
 
         return remove
 
+    @callback
+    def async_add_late_listener(self, listener: Callable[[ParsedEvent], None]) -> CALLBACK_TYPE:
+        """Call ``listener`` for lines that are history, not news: for keeping
+        records only. Those read before it was added are in ``history``."""
+        self._late_listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._late_listeners.remove(listener)
+
+        return remove
+
     def input_area_armed(self, input_id: int) -> bool:
         """Is any area this input belongs to armed, arming or in entry delay?"""
         info = self.site.inputs.get(input_id)
@@ -565,28 +590,25 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         async with self.pin_guard.lock:
             self.pin_guard.check_allowed()
             result = await self.hass.async_add_executor_job(self.codes.check, code, action)
-            if result.reason == "invalid_code":
-                if lockout := self.pin_guard.record_failure():
-                    persistent_notification.async_create(
-                        self.hass,
-                        f"{PinGuard.MAX_FAILURES} wrong PINs in a row, so every Home Assistant PIN "
-                        f"for this controller is blocked for {int(lockout // 60)} minutes. Each "
-                        "lockout in a row doubles. If that wasn't someone you know, check who can "
-                        "reach your dashboards.",
-                        title="Protege WX PINs locked",
-                        notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
-                    )
-            elif result.allowed and result.user is not None:
-                # Only a PIN that was let through: a disabled, expired or
-                # out-of-schedule user's PIN mustn't reset the count.
-                self.pin_guard.record_success()
-        if not result.allowed:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key=result.reason or "invalid_code",
-                translation_placeholders={"user": result.user or ""},
-            )
-        return result.user
+            if result.allowed:
+                return result.user
+            if result.reason == "no_code":
+                raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_code")
+            # A disabled, expired, out-of-schedule or not permitted user's PIN
+            # counts and answers like a wrong one, so a guesser can't tell that
+            # it's real, or whose it is. The reason is only in Home Assistant's log.
+            _LOGGER.info("A PIN was refused: %s", result.reason)
+            if lockout := self.pin_guard.record_failure():
+                persistent_notification.async_create(
+                    self.hass,
+                    "Too many wrong PINs, so every Home Assistant PIN for this controller is "
+                    f"blocked for {int(lockout // 60)} minutes. Each lockout within a day of the "
+                    "last one doubles, up to an hour. The controller's own keypads still work. If "
+                    "that wasn't someone you know, check who can reach your dashboards.",
+                    title="Protege WX PINs locked",
+                    notification_id=f"{DOMAIN}_pin_lockout_{self.config_entry.entry_id}",
+                )
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_code")
 
     @property
     def unlock_needs_code(self) -> bool:
@@ -642,6 +664,14 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         if not self._poll_outputs:
             self._poll_outputs = True
             self._last_full = None
+
+    async def async_refresh(self) -> None:
+        """Finish the read even if the caller is cancelled (an automation restarted
+        mid-command): a cancelled read makes every entity unavailable until the next
+        poll, and Home Assistant skips commands to unavailable entities."""
+        await asyncio.shield(
+            self.config_entry.async_create_task(self.hass, super().async_refresh(), "protege_wx refresh")
+        )
 
     async def async_refresh_all(self) -> None:
         """Re-read everything now (after a command), not just areas and inputs."""
@@ -730,8 +760,20 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                     break  # reached lines we had already seen
         return fresh
 
+    def _file(self, parsed: ParsedEvent) -> None:
+        self.history.append(parsed)
+        self.hass.loop.call_soon(self._tell, self._late_listeners, parsed)
+
     def _commit_events(self, fresh: list[tuple[tuple[Any, ...], ProtegeEvent]]) -> list[ParsedEvent]:
         """Mark lines as seen; return the meaningful ones that are news."""
+        read_at = dt_util.utcnow()
+        # After a gap, even the newest line may be from long ago.
+        gap = (
+            self._events_read_at is not None
+            and (read_at - self._events_read_at).total_seconds() > _STALE_SECONDS
+        )
+        if not self._last_page_empty:
+            self._events_read_at = read_at
         for key, _ in fresh:
             self._seen.add(key)
             self._seen_order.append(key)
@@ -740,6 +782,8 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         parsed = [self.parser.parse(event) for _, event in fresh]
         meaningful = [p for p in parsed if p.kind != KIND_NOISE]
         if not self._events_primed:
+            if self._last_page_empty:
+                return []  # not read yet: the first page that is will be the history
             # The first page is history, not news: keep it for context only,
             # except alarms, emergencies and failures to arm from the last few
             # minutes, which happened while Home Assistant wasn't watching.
@@ -747,15 +791,14 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
             local_now = dt_util.now().replace(tzinfo=None)
             late = []
             for p in meaningful:
-                recent = p.event.time and 0 <= (local_now - p.event.time).total_seconds() <= _REPLAY_SECONDS
-                urgent = p.kind == KIND_EMERGENCY or (
-                    p.kind == KIND_AREA and p.event_type in _REPLAY_AREA_TYPES
-                )
+                # abs: the controller's clock may be ahead of ours.
+                recent = p.event.time and abs((local_now - p.event.time).total_seconds()) <= _REPLAY_SECONDS
+                urgent = p.kind == KIND_EMERGENCY or (p.kind, p.event_type) in _REPLAY_TYPES
                 if recent and urgent:
                     late.append(p)
                     self._replayed.add(id(p))
                 else:
-                    self.history.append(p)
+                    self._file(p)
             if late:
                 _LOGGER.info("Announcing %d alarm event(s) from while Home Assistant was starting", len(late))
             return late
@@ -763,17 +806,21 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         if not times:
             return meaningful
         newest = max(times)
+        if gap:
+            drift = statistics.median(self.clock_drift) if self.clock_drift else 0.0
+            newest = max(newest, dt_util.now().replace(tzinfo=None) + timedelta(seconds=drift))
         news = []
         for p in meaningful:
+            limit = _REPLAY_SECONDS if (p.kind, p.event_type) in _REPLAY_TYPES else _STALE_SECONDS
             if (
                 p.kind != KIND_EMERGENCY  # an emergency is always news, however late
                 and p.event.time
-                and (newest - p.event.time).total_seconds() > _STALE_SECONDS
+                and (newest - p.event.time).total_seconds() > limit
             ):
-                self.history.append(p)  # caught up after an outage: not news
+                self._file(p)  # caught up after an outage: not news
             else:
                 news.append(p)
-        if news and len(fresh) <= 3:
+        if news and len(fresh) <= 3 and not gap:
             # A line read within a poll of happening says how far the
             # controller's clock is from ours (controller time is local).
             local_now = dt_util.now().replace(tzinfo=None)
@@ -794,6 +841,7 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 return self.data
             raise
         except ConfigEntryAuthFailed:
+            self.health.record_success()  # it answered, and polling stops here
             self._notify_status()
             raise
         self.poll_failures = 0
@@ -873,6 +921,9 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
         it, until REFUSALS_BEFORE_EMPTY refusals in a row make it empty."""
         try:
             result = await read
+            if last and not result:
+                # An empty or "FAIL" reply: records don't vanish all at once.
+                raise ProtegeCommandError("empty reply")
         except ProtegeCommandError as err:
             refusals = self.refusals[table] = self.refusals.get(table, 0) + 1
             _LOGGER.debug("Status read %s refused (%d in a row): %s", table, refusals, err)
@@ -912,11 +963,15 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
                 self._failed_to_arm(parsed, zones)
             if parsed.kind == KIND_EMERGENCY:
                 self._emergency(parsed, replayed)
-            for listener in list(self._event_listeners):
-                try:
-                    listener(parsed)
-                except Exception:  # one broken listener mustn't drop the rest
-                    _LOGGER.exception("Error handling Protege event %s", parsed.event.text)
+            self._tell(self._event_listeners, parsed)
+
+    @callback
+    def _tell(self, listeners: list[Callable[[ParsedEvent], None]], parsed: ParsedEvent) -> None:
+        for listener in list(listeners):
+            try:
+                listener(parsed)
+            except Exception:  # one broken listener mustn't drop the rest
+                _LOGGER.exception("Error handling Protege event %s", parsed.event.text)
 
     # ── per-poll tracking: alarm cause, delays, zone activity ─────────────
 
@@ -1017,12 +1072,13 @@ class ProtegeCoordinator(DataUpdateCoordinator[ProtegeState]):
 
     # ── logbook ────────────────────────────────────────────────────────────
 
-    def actor_name(self, parsed: ParsedEvent) -> str | None:
-        """Who did it, naming the Home Assistant user when this integration did."""
+    def actor_name(self, parsed: ParsedEvent, *, late: bool = False) -> str | None:
+        """Who did it, naming the Home Assistant user when this integration did
+        (not for a ``late`` line: it may be older than that user's command)."""
         if not parsed.by or not self.is_own_operator(parsed.by):
             return parsed.by
         area = self.site.area_by_name(parsed.subject or "") if parsed.kind == KIND_AREA else None
-        actor = self.ha_actor.get(area.id) if area else None
+        actor = self.ha_actor.get(area.id) if area and not late else None
         if actor and time.monotonic() - actor[1] < 30:
             return f"{actor[0]} (Home Assistant)"
         return "Home Assistant"

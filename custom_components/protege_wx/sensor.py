@@ -3,6 +3,7 @@ cause, delay countdown, zone last-triggered and person last-seen."""
 from __future__ import annotations
 
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from aioprotegewx.events import KIND_ACCESS, ParsedEvent
@@ -20,7 +21,7 @@ from homeassistant.util import dt as dt_util
 from . import ProtegeConfigEntry
 from .compat import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
-from .coordinator import AreaInfo, InputInfo, ProtegeCoordinator
+from .coordinator import CLOCK_SLACK, AreaInfo, InputInfo, ProtegeCoordinator
 from .entity import ProtegeEntity
 
 PARALLEL_UPDATES = 0
@@ -310,20 +311,37 @@ async def _setup_people(
         sensors[name] = ProtegePersonLastSeen(coordinator, name, people)
         async_add_entities([sensors[name]])
 
+    def record(parsed: ParsedEvent, *, late: bool) -> str | None:
+        """Note a badge-in; the person's name if it's their latest."""
+        if parsed.kind != KIND_ACCESS or parsed.event_type != "access_granted" or not parsed.user:
+            return None
+        name = parsed.user
+        logged = parsed.event.time.isoformat() if parsed.event.time else ""
+        if late and (not logged or (name in people and logged <= people[name].get("logged", logged))):
+            return None  # here already, or older
+        now = dt_util.utcnow()
+        when = coordinator.controller_time_utc(parsed.event.time)
+        # A new line is minutes old at most: further out, the controller's clock is wrong.
+        if when is None or when > now or (not late and now - when > CLOCK_SLACK):
+            when = now
+        people[name] = {
+            "time": when.isoformat(),
+            "door": parsed.subject,
+            "method": parsed.method,
+            "logged": logged,  # by the controller's clock, to recognise the line
+        }
+        store.async_delay_save(lambda: {"people": people}, 5)
+        return name
+
+    for parsed in coordinator.history:  # while Home Assistant wasn't running
+        record(parsed, late=True)
     for name in people:
         add(name)
 
     @callback
-    def on_event(parsed: ParsedEvent) -> None:
-        if parsed.kind != KIND_ACCESS or parsed.event_type != "access_granted" or not parsed.user:
+    def on_event(parsed: ParsedEvent, late: bool = False) -> None:
+        if (name := record(parsed, late=late)) is None:
             return
-        name = parsed.user
-        people[name] = {
-            "time": dt_util.utcnow().isoformat(),
-            "door": parsed.subject,
-            "method": parsed.method,
-        }
-        store.async_delay_save(lambda: {"people": people}, 5)
         if name in sensors:
             if sensors[name].hass is not None:
                 sensors[name].async_write_ha_state()
@@ -331,6 +349,7 @@ async def _setup_people(
             add(name)
 
     entry.async_on_unload(coordinator.async_add_event_listener(on_event))
+    entry.async_on_unload(coordinator.async_add_late_listener(partial(on_event, late=True)))
 
 
 def person_slug(name: str) -> str:
